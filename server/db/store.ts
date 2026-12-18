@@ -1,0 +1,114 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import type { AcademyProgressState, SavedReport, ThreatSyncLog, UserPreferences } from '../../src/types/ahmex.ts';
+
+export interface StoredUser {
+  id: string;
+  displayName: string;
+  email: string;
+  passwordHash: string;
+  role: 'analyst' | 'member';
+  organization?: string;
+  preferences?: UserPreferences;
+  createdAt: string;
+  resetCodeHash?: string;
+  resetCodeExpiresAt?: string;
+}
+
+export interface StoredAssessment {
+  id: string;
+  userId: string;
+  assetType: 'domain' | 'ip' | 'username' | 'privacy' | 'email_checklist';
+  assetIdentifier: string;
+  exposureScore: number;
+  summary: string;
+  findings?: Array<{
+    title: string;
+    severity: string;
+    evidence: string;
+    recommendation: string;
+  }>;
+  recommendations?: string[];
+  createdAt: string;
+}
+
+interface DatabaseSchema {
+  users: StoredUser[];
+  reports: SavedReport[];
+  assessments: StoredAssessment[];
+  academyProgress: Record<string, AcademyProgressState>;
+  syncLogs: ThreatSyncLog[];
+}
+
+const DATA_DIR = path.resolve(process.cwd(), 'server', 'data');
+const DB_FILE = path.join(DATA_DIR, 'ahmex-db.json');
+
+const DEFAULT_DB: DatabaseSchema = {
+  users: [],
+  reports: [],
+  assessments: [],
+  academyProgress: {},
+  syncLogs: [],
+};
+
+function ensureDbDir() {
+  if (!fs.existsSync(DATA_DIR)) {
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+  }
+}
+
+export function loadDb(): DatabaseSchema {
+  ensureDbDir();
+  if (!fs.existsSync(DB_FILE)) {
+    saveDb(DEFAULT_DB);
+    return structuredClone(DEFAULT_DB);
+  }
+  try {
+    const raw = fs.readFileSync(DB_FILE, 'utf-8');
+    const parsed = JSON.parse(raw) as Partial<DatabaseSchema>;
+    return {
+      users: Array.isArray(parsed.users) ? parsed.users : [],
+      reports: Array.isArray(parsed.reports) ? parsed.reports : [],
+      assessments: Array.isArray(parsed.assessments) ? parsed.assessments : [],
+      academyProgress: parsed.academyProgress && typeof parsed.academyProgress === 'object' ? parsed.academyProgress : {},
+      syncLogs: Array.isArray(parsed.syncLogs) ? parsed.syncLogs : [],
+    };
+  } catch {
+    return structuredClone(DEFAULT_DB);
+  }
+}
+
+export function saveDb(data: DatabaseSchema): void {
+  ensureDbDir();
+  const tmpFile = `${DB_FILE}.${crypto.randomBytes(4).toString('hex')}.tmp`;
+  fs.writeFileSync(tmpFile, JSON.stringify(data, null, 2), 'utf-8');
+  fs.renameSync(tmpFile, DB_FILE);
+}
+
+export function hashPassword(password: string): string {
+  const salt = crypto.randomBytes(16).toString('hex');
+  const derived = crypto.scryptSync(password, salt, 64).toString('hex');
+  return `${salt}:${derived}`;
+}
+
+export function verifyPassword(password: string, storedHash: string): boolean {
+  const parts = storedHash.split(':');
+  if (parts.length !== 2) return false;
+  const [salt, expectedHex] = parts;
+  const derived = crypto.scryptSync(password, salt, 64);
+  const expected = Buffer.from(expectedHex, 'hex');
+  if (derived.length !== expected.length) return false;
+  return crypto.timingSafeEqual(derived, expected);
+}
+
+export function getDefaultProgress(): AcademyProgressState {
+  return {
+    completedLessons: [],
+    quizAttempts: [],
+    phishingCompleted: [],
+    points: 0,
+    streakDays: 1,
+    badges: [],
+  };
+}

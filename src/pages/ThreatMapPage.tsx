@@ -1,0 +1,636 @@
+import { useEffect, useMemo, useState } from 'react';
+import {
+  Area,
+  AreaChart,
+  Bar,
+  BarChart,
+  CartesianGrid,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from 'recharts';
+import { Crosshair, Filter, RefreshCw, RotateCcw, Search } from 'lucide-react';
+import { AppShell } from '../components/AppShell.tsx';
+import { ThreatMapCanvas } from '../components/ThreatMapCanvas.tsx';
+import { IncidentDetailDrawer } from '../components/IncidentDetailDrawer.tsx';
+import { CATEGORY_COLOR_MAP, SeverityLabel } from '../components/SeverityText.tsx';
+import { useAuth } from '../context/AuthContext.tsx';
+import { useToast } from '../context/ToastContext.tsx';
+import { computeThreatStatistics, filterThreatIncidents } from '../utils/threatFilter.ts';
+import type {
+  ThreatCategory,
+  ThreatFilterState,
+  ThreatIncident,
+  ThreatRegion,
+  ThreatSeverity,
+  ThreatSourceName,
+  ThreatSyncLog,
+  VerificationStatus,
+} from '../types/ahmex.ts';
+
+const CATEGORIES: ThreatCategory[] = [
+  'Ransomware',
+  'Phishing',
+  'DDoS',
+  'Malware',
+  'Data Breach',
+  'Vulnerability Exploitation',
+  'Other Incidents',
+];
+const SEVERITIES: ThreatSeverity[] = ['Critical', 'High', 'Medium', 'Low', 'Unknown'];
+const REGIONS: ThreatRegion[] = ['North America', 'Europe', 'Asia', 'South America', 'Africa', 'Oceania'];
+const SOURCES: ThreatSourceName[] = ['CISA', 'URLhaus', 'AlienVault OTX', 'AbuseIPDB', 'AHMEX Advisory'];
+const STATUSES: VerificationStatus[] = ['Confirmed', 'Reported', 'Under Investigation', 'Unverified'];
+
+const INITIAL_FILTERS: ThreatFilterState = {
+  search: '',
+  categories: [],
+  severities: [],
+  regions: [],
+  sources: [],
+  statuses: [],
+  timePeriod: '90d',
+  sortBy: 'latest',
+};
+
+export default function ThreatMapPage() {
+  const { preferences } = useAuth();
+  const { showToast } = useToast();
+  const [incidents, setIncidents] = useState<ThreatIncident[]>([]);
+  const [syncLogs, setSyncLogs] = useState<ThreatSyncLog[]>([]);
+  const [lastSyncedAt, setLastSyncedAt] = useState<string>('');
+  const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [filters, setFilters] = useState<ThreatFilterState>(INITIAL_FILTERS);
+  const [dataModeFilter, setDataModeFilter] = useState<'all' | 'live' | 'demonstration'>('all');
+  const [selectedIncident, setSelectedIncident] = useState<ThreatIncident | null>(null);
+  const [timelineDaysLimit, setTimelineDaysLimit] = useState<number>(90);
+  const [resetViewSignal, setResetViewSignal] = useState(0);
+
+  const fetchThreats = async (force = false) => {
+    if (force) setRefreshing(true);
+    else setLoading(true);
+    setError(null);
+    try {
+      const res = await fetch(`/api/threats${force ? '?refresh=true' : ''}`);
+      const data = (await res.json()) as {
+        incidents?: ThreatIncident[];
+        syncLogs?: ThreatSyncLog[];
+        lastSyncedAt?: string;
+        error?: string;
+      };
+      if (!res.ok) throw new Error(data.error || 'Failed to load threat intelligence.');
+      setIncidents(data.incidents ?? []);
+      setSyncLogs(data.syncLogs ?? []);
+      setLastSyncedAt(data.lastSyncedAt ?? new Date().toISOString());
+      if (force) {
+        showToast(`Feeds refreshed (${(data.incidents ?? []).length} records).`, 'success');
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to connect to threat intelligence service.';
+      setError(msg);
+      if (force) showToast(msg, 'error');
+    } finally {
+      setLoading(false);
+      setRefreshing(false);
+    }
+  };
+
+  useEffect(() => {
+    void fetchThreats(false);
+  }, []);
+
+  const filteredIncidents = useMemo(() => {
+    let base = filterThreatIncidents(incidents, filters);
+    if (dataModeFilter === 'live') {
+      base = base.filter((item) => item.dataMode === 'live');
+    } else if (dataModeFilter === 'demonstration') {
+      base = base.filter((item) => item.dataMode !== 'live');
+    }
+    if (timelineDaysLimit < 90) {
+      const cutoff = Date.now() - timelineDaysLimit * 24 * 60 * 60 * 1000;
+      return base.filter((item) => Date.parse(item.sourcePublishedAt) >= cutoff);
+    }
+    return base;
+  }, [incidents, filters, dataModeFilter, timelineDaysLimit]);
+
+  const demoVisibleCount = useMemo(
+    () => filteredIncidents.filter((item) => item.dataMode !== 'live').length,
+    [filteredIncidents],
+  );
+
+  const stats = useMemo(() => computeThreatStatistics(filteredIncidents), [filteredIncidents]);
+
+  const toggleItem = <T extends string>(list: T[], value: T): T[] =>
+    list.includes(value) ? list.filter((i) => i !== value) : [...list, value];
+
+  const handleResetFilters = () => {
+    setFilters(INITIAL_FILTERS);
+    setDataModeFilter('all');
+    setTimelineDaysLimit(90);
+    setSelectedIncident(null);
+    setResetViewSignal((s) => s + 1);
+  };
+
+  return (
+    <AppShell
+      title="Global ThreatMap"
+      subtitle="Interactive visualization of source-backed cyber advisories, reported incidents, and threat indicators"
+      breadcrumbs={[{ label: 'Dashboard', to: '/dashboard' }, { label: 'ThreatMap' }]}
+    >
+      <div className="space-y-6">
+        {preferences.showDemoBanner && demoVisibleCount > 0 && (
+          <div className="rounded-lg border border-amber-500/30 bg-amber-950/20 px-4 py-2.5 text-xs text-amber-200 flex flex-wrap items-center justify-between gap-2">
+            <span>
+              Showing {demoVisibleCount} labeled demonstration record(s) alongside live public feeds because optional
+              external API keys are not configured.
+            </span>
+            <button
+              type="button"
+              onClick={() => setDataModeFilter('live')}
+              className="text-[#22D3EE] hover:underline whitespace-nowrap"
+            >
+              Show Live Only
+            </button>
+          </div>
+        )}
+        {/* Top Metrics Strip */}
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+          <div className="rounded-xl border border-slate-800 bg-[#111C2E] p-4">
+            <p className="text-xs text-[#94A3B8]">Records in Selection</p>
+            <p className="font-mono text-2xl font-bold text-[#F8FAFC] mt-1 tabular-nums">{stats.totalInPeriod}</p>
+            <p className="text-[11px] text-[#94A3B8] mt-1">Filtered feed scope</p>
+          </div>
+          <div className="rounded-xl border border-slate-800 bg-[#111C2E] p-4">
+            <p className="text-xs text-[#94A3B8]">Critical Severity</p>
+            <p className="font-mono text-2xl font-bold text-[#EF4444] mt-1 tabular-nums">{stats.criticalCount}</p>
+            <p className="text-[11px] text-[#94A3B8] mt-1">Highest urgency items</p>
+          </div>
+          <div className="rounded-xl border border-slate-800 bg-[#111C2E] p-4">
+            <p className="text-xs text-[#94A3B8]">Top Category</p>
+            <p className="font-display text-sm sm:text-base font-semibold text-[#22D3EE] mt-1 leading-snug">
+              {stats.mostReportedCategory}
+            </p>
+            <p className="text-[11px] text-[#94A3B8] mt-1">Within active filters</p>
+          </div>
+          <div className="rounded-xl border border-slate-800 bg-[#111C2E] p-4">
+            <p className="text-xs text-[#94A3B8]">Primary Region</p>
+            <p className="font-display text-base font-semibold text-[#F8FAFC] mt-1 truncate">
+              {stats.mostAffectedRegion}
+            </p>
+            <p className="text-[11px] text-[#94A3B8] mt-1 tabular-nums">
+              {stats.recentlyUpdatedCount} updated in 7d
+            </p>
+          </div>
+        </div>
+
+        {/* Filter Bar */}
+        <section aria-label="Global Threat Filters" className="rounded-xl border border-slate-800 bg-[#111C2E] p-4 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2 text-sm font-medium text-[#F8FAFC]">
+              <Filter className="w-4 h-4 text-[#22D3EE]" />
+              <span>Filter Intelligence</span>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setResetViewSignal((s) => s + 1)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-700 bg-[#0D1525] text-xs font-medium text-[#F8FAFC] hover:border-slate-500 whitespace-nowrap"
+              >
+                <Crosshair className="w-3.5 h-3.5" />
+                Reset Map View
+              </button>
+              <button
+                type="button"
+                onClick={() => void fetchThreats(true)}
+                disabled={refreshing}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-700 bg-[#0D1525] text-xs font-medium text-[#F8FAFC] hover:border-slate-500 disabled:opacity-50 whitespace-nowrap"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin' : ''}`} />
+                {refreshing ? 'Syncing...' : 'Sync Feeds'}
+              </button>
+              <button
+                type="button"
+                onClick={handleResetFilters}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-700 bg-[#0D1525] text-xs font-medium text-[#94A3B8] hover:text-white hover:border-slate-500 whitespace-nowrap"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                Reset Filters
+              </button>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3">
+            <div className="lg:col-span-2 relative">
+              <Search className="w-4 h-4 text-[#94A3B8] absolute left-3 top-1/2 -translate-y-1/2" />
+              <label htmlFor="threat-search" className="sr-only">
+                Search threat titles, countries, or indicators
+              </label>
+              <input
+                id="threat-search"
+                type="text"
+                value={filters.search}
+                onChange={(e) => setFilters((f) => ({ ...f, search: e.target.value }))}
+                placeholder="Search CVE, country, category, indicator..."
+                className="w-full pl-9 pr-3 py-2 rounded-lg border border-slate-700 bg-[#080D18] text-sm text-[#F8FAFC] placeholder:text-slate-500 focus:outline-none focus:border-[#3B82F6]"
+              />
+            </div>
+
+            <div>
+              <label htmlFor="filter-severity" className="sr-only">
+                Filter by severity
+              </label>
+              <select
+                id="filter-severity"
+                value={filters.severities[0] ?? ''}
+                onChange={(e) =>
+                  setFilters((f) => ({
+                    ...f,
+                    severities: e.target.value ? [e.target.value as ThreatSeverity] : [],
+                  }))
+                }
+                className="w-full px-3 py-2 rounded-lg border border-slate-700 bg-[#080D18] text-sm text-[#F8FAFC] focus:outline-none focus:border-[#3B82F6]"
+              >
+                <option value="">All Severities</option>
+                {SEVERITIES.map((s) => (
+                  <option key={s} value={s}>
+                    {s}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label htmlFor="filter-region" className="sr-only">
+                Filter by region
+              </label>
+              <select
+                id="filter-region"
+                value={filters.regions[0] ?? ''}
+                onChange={(e) =>
+                  setFilters((f) => ({
+                    ...f,
+                    regions: e.target.value ? [e.target.value as ThreatRegion] : [],
+                  }))
+                }
+                className="w-full px-3 py-2 rounded-lg border border-slate-700 bg-[#080D18] text-sm text-[#F8FAFC] focus:outline-none focus:border-[#3B82F6]"
+              >
+                <option value="">All Regions</option>
+                {REGIONS.map((r) => (
+                  <option key={r} value={r}>
+                    {r}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label htmlFor="filter-source" className="sr-only">
+                Filter by data source
+              </label>
+              <select
+                id="filter-source"
+                value={filters.sources[0] ?? ''}
+                onChange={(e) =>
+                  setFilters((f) => ({
+                    ...f,
+                    sources: e.target.value ? [e.target.value as ThreatSourceName] : [],
+                  }))
+                }
+                className="w-full px-3 py-2 rounded-lg border border-slate-700 bg-[#080D18] text-sm text-[#F8FAFC] focus:outline-none focus:border-[#3B82F6]"
+              >
+                <option value="">All Sources</option>
+                {SOURCES.map((src) => (
+                  <option key={src} value={src}>
+                    {src}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label htmlFor="filter-period" className="sr-only">
+                Time period
+              </label>
+              <select
+                id="filter-period"
+                value={filters.timePeriod}
+                onChange={(e) =>
+                  setFilters((f) => ({ ...f, timePeriod: e.target.value as ThreatFilterState['timePeriod'] }))
+                }
+                className="w-full px-3 py-2 rounded-lg border border-slate-700 bg-[#080D18] text-sm text-[#F8FAFC] focus:outline-none focus:border-[#3B82F6]"
+              >
+                <option value="24h">Last 24 hours</option>
+                <option value="7d">Last 7 days</option>
+                <option value="30d">Last 30 days</option>
+                <option value="90d">Last 90 days</option>
+                <option value="all">All records</option>
+                <option value="custom">Custom date range</option>
+              </select>
+            </div>
+          </div>
+
+          {filters.timePeriod === 'custom' && (
+            <div className="flex flex-wrap items-center gap-3 pt-1">
+              <label className="text-xs text-[#94A3B8] flex items-center gap-2">
+                From
+                <input
+                  type="date"
+                  value={filters.customStart ?? ''}
+                  onChange={(e) => setFilters((f) => ({ ...f, customStart: e.target.value }))}
+                  className="px-2.5 py-1.5 rounded border border-slate-700 bg-[#080D18] text-xs text-[#F8FAFC]"
+                />
+              </label>
+              <label className="text-xs text-[#94A3B8] flex items-center gap-2">
+                To
+                <input
+                  type="date"
+                  value={filters.customEnd ?? ''}
+                  onChange={(e) => setFilters((f) => ({ ...f, customEnd: e.target.value }))}
+                  className="px-2.5 py-1.5 rounded border border-slate-700 bg-[#080D18] text-xs text-[#F8FAFC]"
+                />
+              </label>
+            </div>
+          )}
+
+          {/* Category & Status Multi-Select Buttons */}
+          <div className="flex flex-wrap items-center justify-between gap-3 pt-1 border-t border-slate-800/70">
+            <div className="flex flex-wrap items-center gap-1.5">
+              {CATEGORIES.map((cat) => {
+                const active = filters.categories.includes(cat);
+                return (
+                  <button
+                    key={cat}
+                    type="button"
+                    onClick={() => setFilters((f) => ({ ...f, categories: toggleItem(f.categories, cat) }))}
+                    className={`px-2.5 py-1 rounded text-xs font-medium transition-colors whitespace-nowrap ${
+                      active
+                        ? 'bg-[#3B82F6] text-white'
+                        : 'bg-[#080D18] text-[#94A3B8] hover:text-white border border-slate-800'
+                    }`}
+                  >
+                    {cat}
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-3">
+              <div className="flex items-center gap-2">
+                <label htmlFor="filter-data-mode" className="text-xs text-[#94A3B8]">
+                  Data:
+                </label>
+                <select
+                  id="filter-data-mode"
+                  value={dataModeFilter}
+                  onChange={(e) => setDataModeFilter(e.target.value as 'all' | 'live' | 'demonstration')}
+                  className="px-2.5 py-1 rounded border border-slate-700 bg-[#080D18] text-xs text-[#F8FAFC]"
+                >
+                  <option value="all">All Records</option>
+                  <option value="live">Live Only</option>
+                  <option value="demonstration">Demo Only</option>
+                </select>
+              </div>
+
+              <div className="flex items-center gap-2">
+                <label htmlFor="filter-status" className="text-xs text-[#94A3B8]">
+                  Status:
+                </label>
+                <select
+                  id="filter-status"
+                  value={filters.statuses[0] ?? ''}
+                  onChange={(e) =>
+                    setFilters((f) => ({
+                      ...f,
+                      statuses: e.target.value ? [e.target.value as VerificationStatus] : [],
+                    }))
+                  }
+                  className="px-2.5 py-1 rounded border border-slate-700 bg-[#080D18] text-xs text-[#F8FAFC]"
+                >
+                  <option value="">All Statuses</option>
+                  {STATUSES.map((st) => (
+                    <option key={st} value={st}>
+                      {st}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        {error && (
+          <div className="rounded-xl border border-red-500/40 bg-red-950/30 p-4 text-sm text-red-200 flex items-center justify-between gap-4">
+            <span>{error}</span>
+            <button
+              type="button"
+              onClick={() => void fetchThreats(true)}
+              className="px-3 py-1.5 rounded bg-red-600 text-xs font-medium text-white"
+            >
+              Retry
+            </button>
+          </div>
+        )}
+
+        {/* Map + Live Feed Split */}
+        <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
+          <div className="xl:col-span-8 space-y-4">
+            <ThreatMapCanvas
+              incidents={filteredIncidents}
+              selectedId={selectedIncident?.id ?? null}
+              onSelectIncident={(inc) => setSelectedIncident(inc)}
+              enabledCategories={filters.categories}
+              onToggleCategory={(cat) =>
+                setFilters((f) => ({ ...f, categories: toggleItem(f.categories, cat) }))
+              }
+              resetViewSignal={resetViewSignal}
+            />
+
+            {/* Time Slider & Scope Caveat */}
+            <div className="rounded-xl border border-slate-800 bg-[#111C2E] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div className="flex-1">
+                <div className="flex items-center justify-between text-xs mb-1.5">
+                  <label htmlFor="history-slider" className="font-medium text-[#F8FAFC]">
+                    Historical Timeline Window
+                  </label>
+                  <span className="font-mono text-[#22D3EE] tabular-nums">Last {timelineDaysLimit} day(s)</span>
+                </div>
+                <input
+                  id="history-slider"
+                  type="range"
+                  min={1}
+                  max={90}
+                  value={timelineDaysLimit}
+                  onChange={(e) => setTimelineDaysLimit(Number(e.target.value))}
+                  className="w-full accent-[#3B82F6]"
+                />
+              </div>
+              <p className="text-[11px] text-[#94A3B8] sm:max-w-xs">{stats.scopeNote}</p>
+            </div>
+          </div>
+
+          {/* Live Threat Intelligence Feed Sidebar */}
+          <aside className="xl:col-span-4 rounded-xl border border-slate-800 bg-[#111C2E] flex flex-col h-[580px]">
+            <div className="px-4 py-3.5 border-b border-slate-800 flex items-center justify-between gap-2">
+              <div>
+                <h2 className="font-display text-sm font-semibold text-[#F8FAFC]">Intelligence Feed</h2>
+                <p className="text-[11px] text-[#94A3B8] tabular-nums">
+                  {filteredIncidents.length} matching records
+                </p>
+              </div>
+              <select
+                aria-label="Sort threat feed"
+                value={filters.sortBy}
+                onChange={(e) =>
+                  setFilters((f) => ({ ...f, sortBy: e.target.value as ThreatFilterState['sortBy'] }))
+                }
+                className="px-2.5 py-1 rounded border border-slate-700 bg-[#080D18] text-xs text-[#F8FAFC]"
+              >
+                <option value="latest">Sort: Latest</option>
+                <option value="severity">Sort: Severity</option>
+                <option value="category">Sort: Category</option>
+              </select>
+            </div>
+
+            <div className="flex-1 overflow-y-auto divide-y divide-slate-800/80">
+              {loading ? (
+                <div className="p-4 space-y-3">
+                  {[1, 2, 3, 4].map((n) => (
+                    <div key={n} className="h-20 rounded-lg bg-slate-800/50 animate-pulse" />
+                  ))}
+                </div>
+              ) : filteredIncidents.length === 0 ? (
+                <div className="p-8 text-center text-sm text-[#94A3B8]">
+                  <p className="mb-3">No threat records match your active filters.</p>
+                  <button
+                    type="button"
+                    onClick={handleResetFilters}
+                    className="px-3 py-1.5 rounded-lg bg-[#3B82F6] text-xs font-medium text-white"
+                  >
+                    Reset Filters
+                  </button>
+                </div>
+              ) : (
+                filteredIncidents.map((item) => {
+                  const catStyle = CATEGORY_COLOR_MAP[item.category];
+                  const selected = selectedIncident?.id === item.id;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => setSelectedIncident(item)}
+                      className={`w-full text-left p-4 hover:bg-slate-800/40 transition-colors ${
+                        selected ? 'bg-[#3B82F6]/10' : ''
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2 text-xs mb-1">
+                        <span className={catStyle?.textClass}>{item.category}</span>
+                        <SeverityLabel severity={item.severity} />
+                      </div>
+                      <p className="text-sm font-medium text-[#F8FAFC] leading-snug mb-1.5">{item.title}</p>
+                      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-[#94A3B8] tabular-nums">
+                        <span>{item.country}</span>
+                        <span>·</span>
+                        <span>{item.sourceName}</span>
+                        <span>·</span>
+                        <span>{item.verificationStatus}</span>
+                        <span>·</span>
+                        <span>{item.dataMode === 'live' ? 'Live' : 'Demo'}</span>
+                      </div>
+                    </button>
+                  );
+                })
+              )}
+            </div>
+          </aside>
+        </div>
+
+        {/* Historical Analytics Charts */}
+        <section className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+          <div className="rounded-xl border border-slate-800 bg-[#111C2E] p-5">
+            <h2 className="font-display text-base font-semibold text-[#F8FAFC] mb-1">Incident Trend Over Time</h2>
+            <p className="text-xs text-[#94A3B8] mb-4">Daily distribution across selected filters</p>
+            <div className="h-56">
+              <ResponsiveContainer width="100%" height="100%">
+                <AreaChart data={stats.trendSeries}>
+                  <CartesianGrid strokeDasharray="3 3" stroke="#1E293B" />
+                  <XAxis dataKey="date" stroke="#94A3B8" fontSize={11} />
+                  <YAxis stroke="#94A3B8" fontSize={11} allowDecimals={false} />
+                  <Tooltip
+                    contentStyle={{
+                      backgroundColor: '#0D1525',
+                      borderColor: '#334155',
+                      color: '#F8FAFC',
+                      fontSize: '12px',
+                    }}
+                  />
+                  <Area type="monotone" dataKey="count" stroke="#3B82F6" fill="#3B82F6" fillOpacity={0.2} />
+                </AreaChart>
+              </ResponsiveContainer>
+            </div>
+          </div>
+
+          <div className="rounded-xl border border-slate-800 bg-[#111C2E] p-5">
+            <h2 className="font-display text-base font-semibold text-[#F8FAFC] mb-1">Category Distribution</h2>
+            <p className="text-xs text-[#94A3B8] mb-4">Counts by threat classification in current selection</p>
+            <div className="h-56">
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart data={stats.byCategory}>
+                  <CartesianGrid strokeDasharray="3 3" stroke="#1E293B" />
+                  <XAxis dataKey="category" stroke="#94A3B8" fontSize={10} />
+                  <YAxis stroke="#94A3B8" fontSize={11} allowDecimals={false} />
+                  <Tooltip
+                    contentStyle={{
+                      backgroundColor: '#0D1525',
+                      borderColor: '#334155',
+                      color: '#F8FAFC',
+                      fontSize: '12px',
+                    }}
+                  />
+                  <Bar dataKey="count" fill="#22D3EE" radius={[4, 4, 0, 0]} />
+                </BarChart>
+              </ResponsiveContainer>
+            </div>
+          </div>
+        </section>
+
+        {/* Source Synchronization Transparency */}
+        <section className="rounded-xl border border-slate-800 bg-[#111C2E] p-5">
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+            <h2 className="font-display text-base font-semibold text-[#F8FAFC]">Feed Synchronization Status</h2>
+            {lastSyncedAt && (
+              <span className="text-xs font-mono text-[#94A3B8] tabular-nums">
+                Last checked: {new Date(lastSyncedAt).toLocaleString()}
+              </span>
+            )}
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+            {syncLogs.map((log) => (
+              <div key={log.id} className="rounded-lg border border-slate-800 bg-[#0D1525] p-3.5 text-xs">
+                <div className="flex items-center justify-between gap-2 mb-1">
+                  <span className="font-semibold text-[#F8FAFC]">{log.provider}</span>
+                  <span
+                    className={
+                      log.status === 'success'
+                        ? 'text-[#22C55E]'
+                        : log.status === 'degraded'
+                        ? 'text-[#F97316]'
+                        : 'text-[#94A3B8]'
+                    }
+                  >
+                    {log.dataMode === 'live' ? 'Live' : 'Demo Fallback'}
+                  </span>
+                </div>
+                <p className="text-[#94A3B8] leading-snug">{log.message}</p>
+              </div>
+            ))}
+          </div>
+        </section>
+      </div>
+
+      <IncidentDetailDrawer incident={selectedIncident} onClose={() => setSelectedIncident(null)} />
+    </AppShell>
+  );
+}

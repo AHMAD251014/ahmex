@@ -1,0 +1,6 @@
+{
+  "name": "AHMEX",
+  "description": "Global cyber threat intelligence, digital footprint exposure assessment, and SafeClick cybersecurity awareness platform.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,91 @@
+@import "tailwindcss";
+@import "maplibre-gl/dist/maplibre-gl.css";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+@layer base {
+  :root {
+    color-scheme: dark;
+    --ahmex-bg: #080D18;
+    --ahmex-bg-secondary: #0D1525;
+    --ahmex-surface: #111C2E;
+    --ahmex-accent: #3B82F6;
+    --ahmex-cyan: #22D3EE;
+    --ahmex-text: #F8FAFC;
+    --ahmex-text-muted: #94A3B8;
+  }
+
+  body {
+    font-family: "DM Sans", system-ui, -apple-system, sans-serif;
+    background-color: var(--ahmex-bg);
+    color: var(--ahmex-text);
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+    overflow-x: hidden;
+  }
+
+  h1, h2, h3, h4, .font-display {
+    font-family: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+  }
+
+  code, pre, .font-mono, .tabular-nums {
+    font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+/* Custom restrained scrollbar */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: #080D18;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #1E293B;
+  border-radius: 3px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #334155;
+}
+
+/* MapLibre dark theme overrides */
+.maplibregl-popup-content {
+  background: #111C2E !important;
+  color: #F8FAFC !important;
+  border: 1px solid rgba(148, 163, 184, 0.2) !important;
+  border-radius: 8px !important;
+  padding: 12px 14px !important;
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.55) !important;
+  font-family: "DM Sans", system-ui, sans-serif !important;
+}
+
+.maplibregl-popup-tip {
+  border-top-color: #111C2E !important;
+  border-bottom-color: #111C2E !important;
+}
+
+.maplibregl-ctrl-group {
+  background: #0D1525 !important;
+  border: 1px solid rgba(148, 163, 184, 0.2) !important;
+}
+
+.maplibregl-ctrl-group button {
+  color: #F8FAFC !important;
+}
+
+.maplibregl-ctrl-group button + button {
+  border-top: 1px solid rgba(148, 163, 184, 0.16) !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

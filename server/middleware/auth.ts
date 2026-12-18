@@ -1,0 +1,183 @@
+import crypto from 'node:crypto';
+import type { CookieOptions, NextFunction, Request, Response } from 'express';
+import { loadDb } from '../db/store.ts';
+import type { UserProfile } from '../../src/types/ahmex.ts';
+
+const EPHEMERAL_SECRET = crypto.randomBytes(32).toString('hex');
+
+function getSessionSecret(): string {
+  return process.env.SESSION_SECRET && process.env.SESSION_SECRET.trim().length >= 16
+    ? process.env.SESSION_SECRET.trim()
+    : EPHEMERAL_SECRET;
+}
+
+export interface TokenPayload {
+  sub: string;
+  email: string;
+  role: 'analyst' | 'member';
+  exp: number;
+}
+
+export function signAuthToken(payload: Omit<TokenPayload, 'exp'>, ttlSeconds = 60 * 60 * 24): string {
+  const fullPayload: TokenPayload = {
+    ...payload,
+    exp: Math.floor(Date.now() / 1000) + ttlSeconds,
+  };
+  const encoded = Buffer.from(JSON.stringify(fullPayload)).toString('base64url');
+  const sig = crypto.createHmac('sha256', getSessionSecret()).update(encoded).digest('base64url');
+  return `${encoded}.${sig}`;
+}
+
+export function verifyAuthToken(token: string): TokenPayload | null {
+  const parts = token.split('.');
+  if (parts.length !== 2) return null;
+  const [encoded, providedSig] = parts;
+  const expectedSig = crypto.createHmac('sha256', getSessionSecret()).update(encoded).digest('base64url');
+  const a = Buffer.from(providedSig);
+  const b = Buffer.from(expectedSig);
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+    return null;
+  }
+  try {
+    const parsed = JSON.parse(Buffer.from(encoded, 'base64url').toString('utf-8')) as TokenPayload;
+    if (!parsed.sub || !parsed.exp || parsed.exp < Math.floor(Date.now() / 1000)) {
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function parseCookieValue(cookieHeader: string | undefined, name: string): string | null {
+  if (!cookieHeader) return null;
+  for (const part of cookieHeader.split(';')) {
+    const idx = part.indexOf('=');
+    if (idx === -1) continue;
+    const key = part.slice(0, idx).trim();
+    if (key === name) {
+      return decodeURIComponent(part.slice(idx + 1).trim());
+    }
+  }
+  return null;
+}
+
+export function extractRequestToken(req: Request): string | null {
+  const authHeader = req.headers.authorization;
+  if (authHeader && authHeader.startsWith('Bearer ')) {
+    return authHeader.slice(7).trim();
+  }
+  return parseCookieValue(req.headers.cookie, 'ahmex_session');
+}
+
+function isSafeCookieMutation(req: Request): boolean {
+  const method = req.method.toUpperCase();
+  if (method === 'GET' || method === 'HEAD' || method === 'OPTIONS') return true;
+  // Requests explicitly authenticated via Bearer token or custom X-Requested-With header are immune to cross-site form/cookie CSRF
+  if (req.headers.authorization?.startsWith('Bearer ')) return true;
+  if (req.headers['x-requested-with']) return true;
+  const origin = req.headers.origin;
+  if (!origin) return true; // Non-browser/same-origin CLI requests without Origin header
+  try {
+    const originHost = new URL(origin).host.toLowerCase();
+    const expectedHost = (
+      (typeof req.headers['x-forwarded-host'] === 'string' ? req.headers['x-forwarded-host'].split(',')[0].trim() : '') ||
+      req.headers.host ||
+      ''
+    ).toLowerCase();
+    return Boolean(expectedHost) && originHost === expectedHost;
+  } catch {
+    return false;
+  }
+}
+
+export function setSessionCookie(req: Request, res: Response, token: string): void {
+  const isHttps = req.secure || req.headers['x-forwarded-proto'] === 'https';
+  const options: CookieOptions & { partitioned?: boolean } = {
+    httpOnly: true,
+    sameSite: isHttps ? 'none' : 'lax',
+    secure: isHttps,
+    path: '/',
+    maxAge: 24 * 60 * 60 * 1000,
+    ...(isHttps ? { partitioned: true } : {}),
+  };
+  res.cookie('ahmex_session', token, options);
+}
+
+export function clearSessionCookie(req: Request, res: Response): void {
+  const isHttps = req.secure || req.headers['x-forwarded-proto'] === 'https';
+  const options: CookieOptions & { partitioned?: boolean } = {
+    httpOnly: true,
+    sameSite: isHttps ? 'none' : 'lax',
+    secure: isHttps,
+    path: '/',
+    ...(isHttps ? { partitioned: true } : {}),
+  };
+  res.clearCookie('ahmex_session', options);
+}
+
+export interface AuthenticatedRequest extends Request {
+  user?: UserProfile;
+}
+
+export function toPublicUser(user: {
+  id: string;
+  displayName: string;
+  email: string;
+  role: 'analyst' | 'member';
+  organization?: string;
+  preferences?: { showDemoBanner: boolean; aiExplanationsEnabled: boolean };
+  createdAt: string;
+}): UserProfile {
+  return {
+    id: user.id,
+    displayName: user.displayName,
+    email: user.email,
+    role: user.role,
+    organization: user.organization,
+    preferences: user.preferences ?? { showDemoBanner: true, aiExplanationsEnabled: true },
+    createdAt: user.createdAt,
+  };
+}
+
+export function attachOptionalUser(req: AuthenticatedRequest, _res: Response, next: NextFunction) {
+  const usingBearer = Boolean(req.headers.authorization?.startsWith('Bearer '));
+  const token = extractRequestToken(req);
+  if (token && (usingBearer || isSafeCookieMutation(req))) {
+    const payload = verifyAuthToken(token);
+    if (payload) {
+      const db = loadDb();
+      const user = db.users.find((u) => u.id === payload.sub);
+      if (user) {
+        req.user = toPublicUser(user);
+      }
+    }
+  }
+  next();
+}
+
+export function requireAuth(req: AuthenticatedRequest, res: Response, next: NextFunction) {
+  const usingBearer = Boolean(req.headers.authorization?.startsWith('Bearer '));
+  if (!usingBearer && !isSafeCookieMutation(req)) {
+    res.status(403).json({ error: 'Cross-site request rejected for security.' });
+    return;
+  }
+  const token = extractRequestToken(req);
+  if (!token) {
+    res.status(401).json({ error: 'Authentication required. Please sign in to continue.' });
+    return;
+  }
+  const payload = verifyAuthToken(token);
+  if (!payload) {
+    res.status(401).json({ error: 'Session expired or invalid. Please sign in again.' });
+    return;
+  }
+  const db = loadDb();
+  const user = db.users.find((u) => u.id === payload.sub);
+  if (!user) {
+    res.status(401).json({ error: 'User account not found.' });
+    return;
+  }
+  req.user = toPublicUser(user);
+  next();
+}
