@@ -223,12 +223,17 @@ export function RegisterPage() {
   const [email, setEmail] = useState('');
   const [organization, setOrganization] = useState('');
   const [password, setPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const handleRegister = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
+    if (password !== confirmPassword) {
+      setError('Passwords do not match. Please re-enter them.');
+      return;
+    }
     setLoading(true);
     const res = await register({ displayName, email, password, organization });
     setLoading(false);
@@ -318,6 +323,21 @@ export function RegisterPage() {
                 minLength={8}
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
+                className="w-full px-3.5 py-2.5 rounded-lg border border-slate-700 bg-[#080D18] text-sm text-[#F8FAFC]"
+              />
+            </div>
+
+            <div>
+              <label htmlFor="reg-confirm-password" className="block text-xs text-[#94A3B8] mb-1">
+                Confirm password
+              </label>
+              <input
+                id="reg-confirm-password"
+                type="password"
+                required
+                minLength={8}
+                value={confirmPassword}
+                onChange={(e) => setConfirmPassword(e.target.value)}
                 className="w-full px-3.5 py-2.5 rounded-lg border border-slate-700 bg-[#080D18] text-sm text-[#F8FAFC]"
               />
             </div>

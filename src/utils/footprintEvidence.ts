@@ -232,7 +232,12 @@ function cleanTextField(value: unknown, maxLen: number): string | undefined {
     .replace(/<[^>]*>/g, '')
     .replace(/\s+/g, ' ')
     .trim();
-  return cleaned ? cleaned.slice(0, maxLen) : undefined;
+  if (!cleaned) return undefined;
+  if (cleaned.length <= maxLen) return cleaned;
+  const sliced = cleaned.slice(0, Math.max(1, maxLen - 1));
+  const lastSpace = sliced.lastIndexOf(' ');
+  const boundary = lastSpace >= Math.floor(maxLen * 0.6) ? sliced.slice(0, lastSpace) : sliced;
+  return `${boundary.trimEnd()}…`;
 }
 
 export function parseRetryAfterSeconds(headerValue: string | null | undefined, body?: unknown): number | undefined {
@@ -341,7 +346,7 @@ export function parseXposedOrNotAnalytics(payload: unknown): {
         addedDate: cleanTextField(b.added, 40),
         dataClasses,
         isVerified: verifiedRaw === 'yes' || b.verified === true,
-        description: cleanTextField(b.details, 360),
+        description: cleanTextField(b.details, 520),
         industry: cleanTextField(b.industry, 60),
         exposedRecords: exposedRecordsNum,
         passwordRisk: cleanTextField(b.password_risk, 40),

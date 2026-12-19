@@ -66,7 +66,7 @@ test('summarizeEvidenceStatus computes honest overall classifications', () => {
   const mixed = summarizeEvidenceStatus([
     { provider: 'DNS', status: 'VERIFIED', checkedAt: '2026-12-19T00:00:00Z', summary: 'ok' },
     { provider: 'OTX', status: 'NO MATCH', checkedAt: '2026-12-19T00:00:00Z', summary: 'none' },
-    { provider: 'HIBP', status: 'UNAVAILABLE', checkedAt: '2026-12-19T00:00:00Z', summary: 'unset' },
+    { provider: 'OptionalProvider', status: 'UNAVAILABLE', checkedAt: '2026-12-19T00:00:00Z', summary: 'unset' },
   ]);
   assert.equal(mixed.verifiedCount, 1);
   assert.equal(mixed.noMatchCount, 1);
@@ -157,4 +157,17 @@ test('parseRetryAfterSeconds parses header and JSON body values safely', () => {
   assert.equal(parseRetryAfterSeconds('12'), 12);
   assert.equal(parseRetryAfterSeconds(null, { retry_after: 45 }), 45);
   assert.equal(parseRetryAfterSeconds('not-a-number', {}), undefined);
+});
+
+test('parseXposedOrNotAnalytics truncates long descriptions on a word boundary', () => {
+  const longText = 'Reported security incident involving credential stuffing against legacy portal '.repeat(12).trim();
+  const parsed = parseXposedOrNotAnalytics({
+    ExposedBreaches: {
+      breaches_details: [{ breach: 'LongDetailBreach', details: longText }],
+    },
+  });
+  assert.equal(parsed.status, 'matches_found');
+  const desc = parsed.breaches[0].description ?? '';
+  assert.ok(desc.endsWith('…'));
+  assert.ok(desc.length <= 520);
 });

@@ -59,11 +59,13 @@ create table if not exists public.threat_indicators (
 create table if not exists public.footprint_assessments (
   id uuid primary key default gen_random_uuid(),
   user_id uuid not null references public.profiles(id) on delete cascade,
-  asset_type text not null check (asset_type in ('domain', 'username', 'privacy', 'email_checklist')),
+  asset_type text not null check (asset_type in ('domain', 'ip', 'url', 'username', 'email', 'privacy', 'email_checklist')),
   asset_identifier text not null,
   exposure_score integer not null check (exposure_score between 0 and 100),
   findings jsonb not null default '[]'::jsonb,
   recommendations jsonb not null default '[]'::jsonb,
+  sources_checked jsonb not null default '[]'::jsonb,
+  limitations jsonb not null default '[]'::jsonb,
   created_at timestamptz not null default now()
 );
 
