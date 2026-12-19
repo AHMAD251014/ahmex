@@ -1,12 +1,16 @@
 import crypto from 'node:crypto';
-import dns from 'node:dns/promises';
 import { Router } from 'express';
 import { z } from 'zod';
 import { attachOptionalUser, requireAuth, type AuthenticatedRequest } from '../middleware/auth.ts';
 import { createRateLimiter } from '../middleware/rateLimit.ts';
-import { analyzeDomainExposure, analyzeIpExposure, checkUsernameExposure } from '../services/footprintAnalyzer.ts';
+import {
+  analyzeDomainExposure,
+  analyzeEmailExposure,
+  analyzeIpExposure,
+  analyzeUrlExposure,
+  checkUsernameExposure,
+} from '../services/footprintAnalyzer.ts';
 import { calculatePrivacyAssessmentScore } from '../../src/utils/exposureScoring.ts';
-import { validateAuthorizedDomain } from '../../src/utils/ssrfGuard.ts';
 import { loadDb, saveDb, type StoredAssessment } from '../db/store.ts';
 
 const router = Router();
@@ -37,6 +41,10 @@ const IpBodySchema = z.object({
   }),
 });
 
+const UrlBodySchema = z.object({
+  url: z.string().trim().min(8, 'Enter a valid http:// or https:// URL.').max(2048),
+});
+
 const UsernameBodySchema = z.object({
   username: z
     .string()
@@ -57,9 +65,18 @@ const EmailCheckSchema = z.object({
   email: z.string().trim().email('Enter a valid email address.').max(150),
 });
 
+const SourceEvidenceSchema = z.object({
+  provider: z.string().max(120),
+  url: z.string().max(500).optional(),
+  status: z.enum(['VERIFIED', 'CORROBORATED', 'REPORTED', 'UNVERIFIED', 'NO MATCH', 'UNAVAILABLE']),
+  checkedAt: z.string().max(60),
+  publishedAt: z.string().max(60).optional(),
+  summary: z.string().max(500),
+});
+
 const SaveReportSchema = z.object({
-  reportType: z.enum(['domain', 'ip', 'username', 'privacy', 'email_checklist']),
-  assetIdentifier: z.string().trim().min(1).max(200),
+  reportType: z.enum(['domain', 'ip', 'url', 'username', 'privacy', 'email', 'email_checklist']),
+  assetIdentifier: z.string().trim().min(1).max(300),
   exposureScore: z.number().min(0).max(100),
   summary: z.string().trim().min(1).max(1000),
   findings: z.array(
@@ -72,6 +89,8 @@ const SaveReportSchema = z.object({
     }),
   ).max(50),
   recommendations: z.array(z.string().max(500)).max(30),
+  sourcesChecked: z.array(SourceEvidenceSchema).max(20).optional(),
+  limitations: z.array(z.string().max(500)).max(12).optional(),
 });
 
 router.post('/domain', scanLimiter, attachOptionalUser, async (req: AuthenticatedRequest, res) => {
@@ -99,6 +118,8 @@ router.post('/domain', scanLimiter, attachOptionalUser, async (req: Authenticate
           recommendation: f.recommendation,
         })),
         recommendations: result.recommendations,
+        sourcesChecked: result.sourcesChecked,
+        limitations: result.limitations,
         createdAt: result.assessedAt,
       });
       saveDb(db);
@@ -136,6 +157,8 @@ router.post('/ip', scanLimiter, attachOptionalUser, async (req: AuthenticatedReq
           recommendation: f.recommendation,
         })),
         recommendations: result.recommendations,
+        sourcesChecked: result.sourcesChecked,
+        limitations: result.limitations,
         createdAt: result.assessedAt,
       });
       saveDb(db);
@@ -144,6 +167,45 @@ router.post('/ip', scanLimiter, attachOptionalUser, async (req: AuthenticatedReq
   } catch (err) {
     res.status(400).json({
       error: err instanceof Error ? err.message : 'Unable to complete IP address analysis.',
+    });
+  }
+});
+
+router.post('/url', scanLimiter, attachOptionalUser, async (req: AuthenticatedRequest, res) => {
+  const parsed = UrlBodySchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Invalid URL analysis request.' });
+    return;
+  }
+
+  try {
+    const result = await analyzeUrlExposure(parsed.data.url);
+    if (req.user) {
+      const db = loadDb();
+      pushUserAssessment(db, {
+        id: crypto.randomUUID(),
+        userId: req.user.id,
+        assetType: 'url',
+        assetIdentifier: result.url.slice(0, 200),
+        exposureScore: result.exposureScore,
+        summary: `${result.riskTier} · ${result.hostname} (${result.findings.length} finding(s))`,
+        findings: result.findings.map((f) => ({
+          title: f.title,
+          severity: f.severity,
+          evidence: f.evidence,
+          recommendation: f.recommendation,
+        })),
+        recommendations: result.recommendations,
+        sourcesChecked: result.sourcesChecked,
+        limitations: result.limitations,
+        createdAt: result.assessedAt,
+      });
+      saveDb(db);
+    }
+    res.json({ analysis: result });
+  } catch (err) {
+    res.status(400).json({
+      error: err instanceof Error ? err.message : 'Unable to complete URL investigation.',
     });
   }
 });
@@ -233,88 +295,74 @@ router.post('/privacy-check', scanLimiter, attachOptionalUser, (req: Authenticat
   });
 });
 
-router.post('/email-checklist', scanLimiter, attachOptionalUser, async (req: AuthenticatedRequest, res) => {
+async function handleEmailInvestigation(req: AuthenticatedRequest, res: import('express').Response) {
   const parsed = EmailCheckSchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Invalid email address.' });
     return;
   }
 
-  const rawDomain = parsed.data.email.split('@')[1]?.toLowerCase() ?? '';
-  const domainCheck = validateAuthorizedDomain(rawDomain);
-  if (!domainCheck.valid) {
-    res.status(400).json({ error: 'Email domain must be a valid public domain (internal or reserved domains are blocked).' });
-    return;
-  }
+  try {
+    const result = await analyzeEmailExposure(parsed.data.email);
+    if (req.user) {
+      const db = loadDb();
+      pushUserAssessment(db, {
+        id: crypto.randomUUID(),
+        userId: req.user.id,
+        assetType: 'email',
+        assetIdentifier: result.emailDomain,
+        exposureScore: result.exposureScore,
+        summary: `${result.investigationStatus} · Mail DNS for ${result.emailDomain}: MX ${result.domainMailPosture.hasMx ? 'OK' : 'Missing'}, SPF ${result.domainMailPosture.hasSpf ? 'OK' : 'Missing'}, DMARC ${result.domainMailPosture.hasDmarc ? 'OK' : 'Missing'}`,
+        findings: [
+          {
+            title: `Breach Exposure Status: ${result.investigationStatus}`,
+            severity: result.breaches.length > 0 ? 'High' : 'Info',
+            evidence: result.breachDatabaseStatus,
+            recommendation:
+              result.breaches.length > 0
+                ? 'Rotate passwords for any affected service immediately and enable phishing-resistant MFA.'
+                : 'Continue using unique passwords and check official breach notification services periodically.',
+          },
+          {
+            title: 'Domain Mail Authentication',
+            severity: result.domainMailPosture.hasSpf && result.domainMailPosture.hasDmarc ? 'Low' : 'Medium',
+            evidence: `MX: ${result.domainMailPosture.hasMx ? 'Configured' : 'Missing'} · SPF: ${result.domainMailPosture.hasSpf ? 'Present' : 'Missing'} · DMARC: ${result.domainMailPosture.hasDmarc ? 'Present' : 'Missing'}`,
+            recommendation: 'Ensure SPF and DMARC records are published for custom email domains.',
+          },
+        ],
+        recommendations: result.checklist,
+        sourcesChecked: result.sourcesChecked,
+        limitations: result.limitations,
+        createdAt: result.checkedAt,
+      });
+      saveDb(db);
+    }
 
-  const domain = domainCheck.domain;
-  const [mx, txt, dmarc] = await Promise.all([
-    dns.resolveMx(domain).catch(() => []),
-    dns.resolveTxt(domain).catch(() => [] as string[][]),
-    dns.resolveTxt(`_dmarc.${domain}`).catch(() => [] as string[][]),
-  ]);
-
-  const flatTxt = txt.map((c) => c.join(''));
-  const hasSpf = flatTxt.some((t) => t.toLowerCase().startsWith('v=spf1'));
-  const hasDmarc = dmarc.map((c) => c.join('')).some((t) => t.toLowerCase().startsWith('v=dmarc1'));
-
-  const mailScore = (mx.length > 0 ? 0 : 15) + (hasSpf ? 0 : 18) + (hasDmarc ? 0 : 20);
-  const checklist = [
-    'Use a unique password for this email inbox that is never reused on any website.',
-    'Enable phishing-resistant MFA (passkey or authenticator app) on the primary email account.',
-    'Audit inbox forwarding rules and connected third-party OAuth apps.',
-    'Use disposable or alias addresses for newsletters and retail accounts to isolate data leaks.',
-  ];
-
-  const checkedAt = new Date().toISOString();
-  if (req.user) {
-    const db = loadDb();
-    pushUserAssessment(db, {
-      id: crypto.randomUUID(),
-      userId: req.user.id,
-      assetType: 'email_checklist',
-      assetIdentifier: domain,
-      exposureScore: mailScore,
-      summary: `Mail DNS posture for ${domain}: MX ${mx.length > 0 ? 'OK' : 'Missing'}, SPF ${hasSpf ? 'OK' : 'Missing'}, DMARC ${hasDmarc ? 'OK' : 'Missing'} (breach DB unavailable)`,
-      findings: [
-        {
-          title: 'Breach Database Lookup',
-          severity: 'Info',
-          evidence: 'No breach-lookup API is connected; personal email breach status was not checked.',
-          recommendation: 'Use your password manager or official breach notification services to check personal exposure.',
-        },
-        {
-          title: 'Domain Mail Authentication',
-          severity: hasSpf && hasDmarc ? 'Low' : 'Medium',
-          evidence: `MX: ${mx.length > 0 ? 'Configured' : 'Missing'} · SPF: ${hasSpf ? 'Present' : 'Missing'} · DMARC: ${hasDmarc ? 'Present' : 'Missing'}`,
-          recommendation: 'Ensure SPF and DMARC records are published for custom email domains.',
-        },
-      ],
-      recommendations: checklist,
-      createdAt: checkedAt,
+    res.json(result);
+  } catch (err) {
+    res.status(400).json({
+      error: err instanceof Error ? err.message : 'Unable to complete email investigation.',
     });
-    saveDb(db);
   }
+}
 
-  res.json({
-    emailDomain: domain,
-    checkedAt,
-    exposureScore: mailScore,
-    breachDatabaseStatus:
-      'No paid breach-lookup API is connected in this environment. Only public domain DNS mail posture (MX, SPF, DMARC) was actually verified — AHMEX never fabricates breach hits.',
-    domainMailPosture: {
-      hasMx: mx.length > 0,
-      hasSpf,
-      hasDmarc,
-    },
-    checklist,
-  });
-});
+router.post('/email', scanLimiter, attachOptionalUser, handleEmailInvestigation);
+router.post('/email-checklist', scanLimiter, attachOptionalUser, handleEmailInvestigation);
 
 router.get('/history', requireAuth, (req: AuthenticatedRequest, res) => {
   const db = loadDb();
   const assessments = db.assessments.filter((a) => a.userId === req.user!.id);
   res.json({ assessments });
+});
+
+router.get('/history/:id', requireAuth, (req: AuthenticatedRequest, res) => {
+  const db = loadDb();
+  const assessment = db.assessments.find((a) => a.id === req.params.id && a.userId === req.user!.id);
+  if (!assessment) {
+    res.status(404).json({ error: 'History item not found.' });
+    return;
+  }
+  res.json({ assessment });
 });
 
 router.delete('/history/:id', requireAuth, (req: AuthenticatedRequest, res) => {

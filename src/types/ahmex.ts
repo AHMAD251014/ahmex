@@ -218,6 +218,33 @@ export interface DomainFinding {
   scoreImpact: number;
 }
 
+export type EvidenceStatus =
+  | 'VERIFIED'
+  | 'CORROBORATED'
+  | 'REPORTED'
+  | 'UNVERIFIED'
+  | 'NO MATCH'
+  | 'UNAVAILABLE';
+
+export interface SourceEvidenceEntry {
+  provider: string;
+  url?: string;
+  status: EvidenceStatus;
+  checkedAt: string;
+  publishedAt?: string;
+  summary: string;
+}
+
+export interface ThreatIntelMatch {
+  source: string;
+  title: string;
+  indicator: string;
+  severity: string;
+  url?: string;
+  publishedAt?: string;
+  evidenceStatus: EvidenceStatus;
+}
+
 export interface DomainAnalysisResult {
   domain: string;
   assessedAt: string;
@@ -233,6 +260,17 @@ export interface DomainAnalysisResult {
     hasSpf: boolean;
     hasDmarc: boolean;
     caaRecords: string[];
+  };
+  registration?: {
+    available: boolean;
+    registrar?: string;
+    createdAt?: string;
+    expiresAt?: string;
+    updatedAt?: string;
+    statuses?: string[];
+    nameservers?: string[];
+    sourceUrl?: string;
+    note: string;
   };
   tls: {
     available: boolean;
@@ -257,8 +295,11 @@ export interface DomainAnalysisResult {
     entries: string[];
     note: string;
   };
+  threatIntelMatches?: ThreatIntelMatch[];
   findings: DomainFinding[];
   recommendations: string[];
+  sourcesChecked: SourceEvidenceEntry[];
+  limitations: string[];
 }
 
 export interface IpAnalysisResult {
@@ -287,8 +328,111 @@ export interface IpAnalysisResult {
     lastReportedAt?: string;
     note: string;
   };
+  threatIntelMatches?: ThreatIntelMatch[];
   findings: DomainFinding[];
   recommendations: string[];
+  sourcesChecked: SourceEvidenceEntry[];
+  limitations: string[];
+}
+
+export interface EmailBreachRecord {
+  name: string;
+  domain?: string;
+  breachDate?: string;
+  addedDate?: string;
+  dataClasses: string[];
+  isVerified: boolean;
+  description?: string;
+  industry?: string;
+  exposedRecords?: number;
+  passwordRisk?: string;
+  references?: string;
+  sourceName: string;
+  sourceUrl?: string;
+}
+
+export type EmailBreachCheckOutcome =
+  | 'matches_found'
+  | 'no_matches'
+  | 'rate_limited'
+  | 'unavailable';
+
+export interface EmailInvestigationResult {
+  email: string;
+  emailDomain: string;
+  checkedAt: string;
+  investigationStatus:
+    | 'Verified exposure found'
+    | 'No exposure found in checked sources'
+    | 'Partial investigation'
+    | 'Rate limited'
+    | 'Provider unavailable';
+  breachCheckOutcome?: EmailBreachCheckOutcome;
+  primaryBreachProvider?: string;
+  totalBreachesReported?: number;
+  riskSummary?: {
+    label: string;
+    score: number;
+  };
+  retryAfterSeconds?: number;
+  exposureScore: number;
+  breachDatabaseStatus: string;
+  breaches: EmailBreachRecord[];
+  domainMailPosture: {
+    hasMx: boolean;
+    hasSpf: boolean;
+    hasDmarc: boolean;
+    mxRecords: Array<{ exchange: string; priority: number }>;
+  };
+  threatIntelMatches: ThreatIntelMatch[];
+  sourcesChecked: SourceEvidenceEntry[];
+  limitations: string[];
+  checklist: string[];
+}
+
+export interface UrlAnalysisResult {
+  url: string;
+  hostname: string;
+  protocol: string;
+  assessedAt: string;
+  exposureScore: number;
+  riskTier: 'Low Exposure' | 'Moderate Exposure' | 'Elevated Exposure' | 'High Exposure';
+  syntaxChecks: {
+    isHttps: boolean;
+    hasIpHost: boolean;
+    hasAtSymbol: boolean;
+    hasPunycode: boolean;
+    hasSuspiciousTld: boolean;
+    subdomainDepth: number;
+    urlLength: number;
+    suspiciousKeywords: string[];
+    heuristicFlags: string[];
+  };
+  dns: {
+    aRecords: string[];
+    aaaaRecords: string[];
+    resolvesToPrivate: boolean;
+  };
+  tls: {
+    available: boolean;
+    valid: boolean;
+    issuer?: string;
+    subject?: string;
+    daysRemaining?: number;
+    protocol?: string;
+    error?: string;
+  };
+  urlhaus: {
+    available: boolean;
+    matchCount: number;
+    status: EvidenceStatus;
+    note: string;
+  };
+  threatIntelMatches: ThreatIntelMatch[];
+  findings: DomainFinding[];
+  recommendations: string[];
+  sourcesChecked: SourceEvidenceEntry[];
+  limitations: string[];
 }
 
 export interface PrivacyAssessmentAnswers {
@@ -300,10 +444,12 @@ export interface PrivacyAssessmentAnswers {
   personalDetailsShared: 'minimal' | 'moderate' | 'extensive';
 }
 
+export type FootprintAssetType = 'domain' | 'ip' | 'url' | 'username' | 'privacy' | 'email' | 'email_checklist';
+
 export interface SavedReport {
   id: string;
   userId: string;
-  reportType: 'domain' | 'ip' | 'username' | 'privacy' | 'email_checklist';
+  reportType: FootprintAssetType;
   assetIdentifier: string;
   exposureScore: number;
   summary: string;
@@ -315,6 +461,8 @@ export interface SavedReport {
     recommendation: string;
   }>;
   recommendations: string[];
+  sourcesChecked?: SourceEvidenceEntry[];
+  limitations?: string[];
   createdAt: string;
 }
 
@@ -407,7 +555,7 @@ export interface UserProfile {
 export interface AssessmentHistoryItem {
   id: string;
   userId: string;
-  assetType: 'domain' | 'ip' | 'username' | 'privacy' | 'email_checklist';
+  assetType: FootprintAssetType;
   assetIdentifier: string;
   exposureScore: number;
   summary: string;
@@ -418,6 +566,8 @@ export interface AssessmentHistoryItem {
     recommendation: string;
   }>;
   recommendations?: string[];
+  sourcesChecked?: SourceEvidenceEntry[];
+  limitations?: string[];
   createdAt: string;
 }
 

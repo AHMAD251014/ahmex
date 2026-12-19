@@ -9,6 +9,7 @@ import {
   ExternalLink,
   Globe,
   History,
+  Link2,
   Lock,
   Mail,
   Network,
@@ -20,6 +21,7 @@ import {
   UserCheck,
 } from 'lucide-react';
 import { AppShell } from '../components/AppShell.tsx';
+import { EvidenceLedgerCard } from '../components/EvidenceLedgerCard.tsx';
 import { SeverityLabel } from '../components/SeverityText.tsx';
 import { useAuth } from '../context/AuthContext.tsx';
 import { useToast } from '../context/ToastContext.tsx';
@@ -28,20 +30,24 @@ import { safeExternalUrl } from '../utils/urlSafety.ts';
 import type {
   AssessmentHistoryItem,
   DomainAnalysisResult,
+  EmailInvestigationResult,
   IpAnalysisResult,
   PrivacyAssessmentAnswers,
+  UrlAnalysisResult,
   UsernameCheckResult,
 } from '../types/ahmex.ts';
 
-type FootprintTab = 'domain' | 'ip' | 'username' | 'email' | 'privacy' | 'history';
+type FootprintTab = 'domain' | 'ip' | 'url' | 'username' | 'email' | 'privacy' | 'history';
 
-const VALID_TABS: FootprintTab[] = ['domain', 'ip', 'username', 'email', 'privacy', 'history'];
+const VALID_TABS: FootprintTab[] = ['domain', 'ip', 'url', 'username', 'email', 'privacy', 'history'];
 
 const TYPE_LABELS: Record<AssessmentHistoryItem['assetType'], string> = {
   domain: 'Domain',
   ip: 'IP Address',
+  url: 'URL',
   username: 'Username',
   privacy: 'Privacy',
+  email: 'Email',
   email_checklist: 'Email Posture',
 };
 
@@ -51,15 +57,6 @@ interface PrivacyResult {
   riskTier: string;
   breakdown: Array<{ category: string; points: number; maxPoints: number; reason: string }>;
   recommendations: string[];
-}
-
-interface EmailChecklistResult {
-  emailDomain: string;
-  checkedAt?: string;
-  exposureScore?: number;
-  breachDatabaseStatus: string;
-  domainMailPosture: { hasMx: boolean; hasSpf: boolean; hasDmarc: boolean };
-  checklist: string[];
 }
 
 export default function FootprintPage() {
@@ -105,6 +102,12 @@ export default function FootprintPage() {
   const [ipAiText, setIpAiText] = useState<string | null>(null);
   const [ipAiLoading, setIpAiLoading] = useState(false);
 
+  // URL investigation state
+  const [urlInput, setUrlInput] = useState('');
+  const [urlLoading, setUrlLoading] = useState(false);
+  const [urlError, setUrlError] = useState<string | null>(null);
+  const [urlResult, setUrlResult] = useState<UrlAnalysisResult | null>(null);
+
   // Username state
   const [usernameInput, setUsernameInput] = useState('');
   const [usernameLoading, setUsernameLoading] = useState(false);
@@ -116,11 +119,11 @@ export default function FootprintPage() {
     results: UsernameCheckResult[];
   } | null>(null);
 
-  // Email checklist state
+  // Email investigation state
   const [emailInput, setEmailInput] = useState('');
   const [emailLoading, setEmailLoading] = useState(false);
   const [emailError, setEmailError] = useState<string | null>(null);
-  const [emailResult, setEmailResult] = useState<EmailChecklistResult | null>(null);
+  const [emailResult, setEmailResult] = useState<EmailInvestigationResult | null>(null);
 
   // Privacy state
   const [privacyAnswers, setPrivacyAnswers] = useState<PrivacyAssessmentAnswers>({
@@ -243,6 +246,8 @@ export default function FootprintPage() {
             recommendation: f.recommendation,
           })),
           recommendations: domainResult.recommendations,
+          sourcesChecked: domainResult.sourcesChecked,
+          limitations: domainResult.limitations,
         }),
       });
       if (res.ok) {
@@ -262,7 +267,7 @@ export default function FootprintPage() {
       reportType: 'domain',
       assetIdentifier: domainResult.domain,
       exposureScore: domainResult.exposureScore,
-      summary: `${domainResult.riskTier} (${domainResult.exposureScore}/100) assessed across DNS, TLS, HTTP headers, and Certificate Transparency.`,
+      summary: `${domainResult.riskTier} (${domainResult.exposureScore}/100) assessed across DNS, RDAP, TLS, HTTP headers, Certificate Transparency, and reachable threat feeds.`,
       findings: domainResult.findings.map((f) => ({
         title: f.title,
         severity: f.severity,
@@ -271,6 +276,8 @@ export default function FootprintPage() {
         recommendation: f.recommendation,
       })),
       recommendations: domainResult.recommendations,
+      sourcesChecked: domainResult.sourcesChecked,
+      limitations: domainResult.limitations,
       createdAt: domainResult.assessedAt,
     });
     showToast('PDF report downloaded.', 'success');
@@ -349,6 +356,8 @@ export default function FootprintPage() {
             recommendation: f.recommendation,
           })),
           recommendations: ipResult.recommendations,
+          sourcesChecked: ipResult.sourcesChecked,
+          limitations: ipResult.limitations,
         }),
       });
       if (res.ok) {
@@ -368,7 +377,7 @@ export default function FootprintPage() {
       reportType: 'ip',
       assetIdentifier: ipResult.ip,
       exposureScore: ipResult.exposureScore,
-      summary: `${ipResult.riskTier} (IPv${ipResult.ipVersion}) assessed via reverse DNS, public network metadata, and reputation status.`,
+      summary: `${ipResult.riskTier} (IPv${ipResult.ipVersion}) assessed via reverse DNS, public network metadata, and reachable threat reputation sources.`,
       findings: ipResult.findings.map((f) => ({
         title: f.title,
         severity: f.severity,
@@ -377,9 +386,94 @@ export default function FootprintPage() {
         recommendation: f.recommendation,
       })),
       recommendations: ipResult.recommendations,
+      sourcesChecked: ipResult.sourcesChecked,
+      limitations: ipResult.limitations,
       createdAt: ipResult.assessedAt,
     });
     showToast('IP PDF report downloaded.', 'success');
+  };
+
+  const handleUrlAnalyze = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setUrlError(null);
+    setUrlLoading(true);
+    try {
+      const res = await authFetch('/api/footprint/url', {
+        method: 'POST',
+        body: JSON.stringify({ url: urlInput }),
+      });
+      const data = (await res.json()) as { analysis?: UrlAnalysisResult; error?: string };
+      if (!res.ok || !data.analysis) {
+        setUrlError(data.error || 'Unable to inspect URL.');
+        setUrlResult(null);
+      } else {
+        setUrlResult(data.analysis);
+        showToast(`URL inspection complete for ${data.analysis.hostname}`, 'success');
+      }
+    } catch {
+      setUrlError('Network error running URL investigation.');
+    } finally {
+      setUrlLoading(false);
+    }
+  };
+
+  const handleSaveUrlReport = async () => {
+    if (!urlResult) return;
+    if (!isAuthenticated) {
+      showToast('Please sign in to save reports to your account.', 'info');
+      return;
+    }
+    try {
+      const res = await authFetch('/api/reports', {
+        method: 'POST',
+        body: JSON.stringify({
+          reportType: 'url',
+          assetIdentifier: urlResult.url.slice(0, 200),
+          exposureScore: urlResult.exposureScore,
+          summary: `${urlResult.riskTier} · ${urlResult.hostname} (${urlResult.findings.length} finding(s))`,
+          findings: urlResult.findings.map((f) => ({
+            title: f.title,
+            severity: f.severity,
+            evidence: f.evidence,
+            confidence: urlResult.urlhaus.available ? 'High' : 'Partial',
+            recommendation: f.recommendation,
+          })),
+          recommendations: urlResult.recommendations,
+          sourcesChecked: urlResult.sourcesChecked,
+          limitations: urlResult.limitations,
+        }),
+      });
+      if (res.ok) {
+        showToast('URL investigation saved to your account.', 'success');
+      } else {
+        const err = (await res.json()) as { error?: string };
+        showToast(err.error || 'Could not save report.', 'error');
+      }
+    } catch {
+      showToast('Network error saving report.', 'error');
+    }
+  };
+
+  const handleExportUrlPdf = () => {
+    if (!urlResult) return;
+    exportReportToPdf({
+      reportType: 'url',
+      assetIdentifier: urlResult.url.slice(0, 200),
+      exposureScore: urlResult.exposureScore,
+      summary: `${urlResult.riskTier} for ${urlResult.hostname} assessed via syntax heuristics, DNS, TLS, and reachable threat feeds.`,
+      findings: urlResult.findings.map((f) => ({
+        title: f.title,
+        severity: f.severity,
+        evidence: f.evidence,
+        confidence: urlResult.urlhaus.available ? 'High' : 'Partial',
+        recommendation: f.recommendation,
+      })),
+      recommendations: urlResult.recommendations,
+      sourcesChecked: urlResult.sourcesChecked,
+      limitations: urlResult.limitations,
+      createdAt: urlResult.assessedAt,
+    });
+    showToast('URL PDF report downloaded.', 'success');
   };
 
   const handleUsernameCheck = async (e: React.FormEvent) => {
@@ -483,39 +577,71 @@ export default function FootprintPage() {
     setEmailError(null);
     setEmailLoading(true);
     try {
-      const res = await authFetch('/api/footprint/email-checklist', {
+      const res = await authFetch('/api/footprint/email', {
         method: 'POST',
         body: JSON.stringify({ email: emailInput }),
       });
-      const data = (await res.json()) as EmailChecklistResult & { error?: string };
+      const data = (await res.json()) as EmailInvestigationResult & { error?: string };
       if (!res.ok) {
-        setEmailError(data.error || 'Unable to inspect email domain.');
+        setEmailError(data.error || 'Unable to inspect email address.');
+        setEmailResult(null);
       } else {
         setEmailResult(data);
+        showToast(`Email investigation complete: ${data.investigationStatus}`, 'success');
       }
     } catch {
-      setEmailError('Network error running email posture check.');
+      setEmailError('Network error running email investigation.');
     } finally {
       setEmailLoading(false);
     }
   };
 
-  const buildEmailFindings = (res: EmailChecklistResult) => [
-    {
-      title: 'Breach Database Status',
-      severity: 'Info',
-      evidence: res.breachDatabaseStatus,
-      confidence: 'Unavailable',
-      recommendation: 'Use your password manager or official breach notification services for individual address checks.',
-    },
-    {
-      title: 'Mail Domain Authentication (MX / SPF / DMARC)',
-      severity: res.domainMailPosture.hasSpf && res.domainMailPosture.hasDmarc ? 'Low' : 'Medium',
-      evidence: `MX: ${res.domainMailPosture.hasMx ? 'Configured' : 'Not Detected'} · SPF: ${res.domainMailPosture.hasSpf ? 'Present' : 'Missing'} · DMARC: ${res.domainMailPosture.hasDmarc ? 'Present' : 'Missing'}`,
-      confidence: 'High',
-      recommendation: 'Publish SPF and DMARC DNS policies for custom domains to deter spoofing.',
-    },
-  ];
+  const buildEmailFindings = (res: EmailInvestigationResult) => {
+    const providerLabel = res.primaryBreachProvider || 'XposedOrNot (Free Public API)';
+    const confidenceLabel =
+      res.breachCheckOutcome === 'matches_found' || res.breachCheckOutcome === 'no_matches'
+        ? 'High (Provider Responded)'
+        : res.breachCheckOutcome === 'rate_limited'
+          ? 'Unverified (Rate Limited)'
+          : 'Unverified (Provider Unavailable)';
+    return [
+      {
+        title: `Breach Exposure Status: ${res.investigationStatus}`,
+        severity: res.breaches.length > 0 ? 'High' : res.breachCheckOutcome === 'no_matches' ? 'Low' : 'Info',
+        evidence: `${res.breachDatabaseStatus} Source: ${providerLabel}. Checked: ${new Date(res.checkedAt).toLocaleString()}.`,
+        confidence: confidenceLabel,
+        recommendation:
+          res.breaches.length > 0
+            ? 'Rotate passwords for affected services immediately and enable phishing-resistant MFA.'
+            : res.breachCheckOutcome === 'rate_limited'
+              ? 'Wait briefly for the public API rate limit window to reset and run the check again.'
+              : res.breachCheckOutcome === 'unavailable'
+                ? 'Retry later when the breach lookup service is reachable; do not treat an unavailable check as safe.'
+                : 'Continue using unique passwords and enable MFA on your primary email account.',
+      },
+      {
+        title: 'Mail Domain Authentication (MX / SPF / DMARC)',
+        severity: res.domainMailPosture.hasSpf && res.domainMailPosture.hasDmarc ? 'Low' : 'Medium',
+        evidence: `MX: ${res.domainMailPosture.hasMx ? 'Configured' : 'Not Detected'} · SPF: ${res.domainMailPosture.hasSpf ? 'Present' : 'Missing'} · DMARC: ${res.domainMailPosture.hasDmarc ? 'Present' : 'Missing'}`,
+        confidence: 'High',
+        recommendation: 'Publish SPF and DMARC DNS policies for custom domains to deter spoofing.',
+      },
+      ...res.breaches.slice(0, 15).map((b) => ({
+        title: `Breach Record: ${b.name}`,
+        severity: 'High',
+        evidence: [
+          b.breachDate ? `Date: ${b.breachDate}` : null,
+          b.domain ? `Domain: ${b.domain}` : null,
+          b.dataClasses.length > 0 ? `Exposed data: ${b.dataClasses.join(', ')}` : null,
+          `Source: ${b.sourceName}`,
+        ]
+          .filter(Boolean)
+          .join(' · '),
+        confidence: b.isVerified ? 'Verified' : 'Reported',
+        recommendation: 'Change any password shared with this service and monitor account activity.',
+      })),
+    ];
+  };
 
   const handleSaveEmailReport = async () => {
     if (!emailResult) return;
@@ -523,25 +649,22 @@ export default function FootprintPage() {
       showToast('Please sign in to save reports to your account.', 'info');
       return;
     }
-    const score =
-      emailResult.exposureScore ??
-      (emailResult.domainMailPosture.hasMx ? 0 : 15) +
-        (emailResult.domainMailPosture.hasSpf ? 0 : 18) +
-        (emailResult.domainMailPosture.hasDmarc ? 0 : 20);
     try {
       const res = await authFetch('/api/reports', {
         method: 'POST',
         body: JSON.stringify({
-          reportType: 'email_checklist',
+          reportType: 'email',
           assetIdentifier: emailResult.emailDomain,
-          exposureScore: score,
-          summary: `Mail domain DNS posture for ${emailResult.emailDomain}. Breach database lookup unavailable.`,
+          exposureScore: emailResult.exposureScore,
+          summary: `${emailResult.investigationStatus} · Mail DNS for ${emailResult.emailDomain}`,
           findings: buildEmailFindings(emailResult),
           recommendations: emailResult.checklist,
+          sourcesChecked: emailResult.sourcesChecked,
+          limitations: emailResult.limitations,
         }),
       });
       if (res.ok) {
-        showToast('Email posture report saved to your account.', 'success');
+        showToast('Email investigation report saved to your account.', 'success');
       } else {
         const err = (await res.json()) as { error?: string };
         showToast(err.error || 'Could not save report.', 'error');
@@ -553,21 +676,18 @@ export default function FootprintPage() {
 
   const handleExportEmailPdf = () => {
     if (!emailResult) return;
-    const score =
-      emailResult.exposureScore ??
-      (emailResult.domainMailPosture.hasMx ? 0 : 15) +
-        (emailResult.domainMailPosture.hasSpf ? 0 : 18) +
-        (emailResult.domainMailPosture.hasDmarc ? 0 : 20);
     exportReportToPdf({
-      reportType: 'email_checklist',
+      reportType: 'email',
       assetIdentifier: emailResult.emailDomain,
-      exposureScore: score,
-      summary: `Public mail domain DNS posture check (MX/SPF/DMARC). No breach database API connected.`,
+      exposureScore: emailResult.exposureScore,
+      summary: `${emailResult.investigationStatus} — domain mail DNS posture and reachable threat intelligence check.`,
       findings: buildEmailFindings(emailResult),
       recommendations: emailResult.checklist,
+      sourcesChecked: emailResult.sourcesChecked,
+      limitations: emailResult.limitations,
       createdAt: emailResult.checkedAt || new Date().toISOString(),
     });
-    showToast('Email posture PDF report downloaded.', 'success');
+    showToast('Email investigation PDF report downloaded.', 'success');
   };
 
   const handlePrivacySubmit = async (e: React.FormEvent) => {
@@ -690,8 +810,9 @@ export default function FootprintPage() {
           {[
             { id: 'domain', label: 'Domain Analysis', icon: Globe },
             { id: 'ip', label: 'IP Analysis', icon: Network },
+            { id: 'url', label: 'URL Check', icon: Link2 },
             { id: 'username', label: 'Username Exposure', icon: UserCheck },
-            { id: 'email', label: 'Email Posture', icon: Mail },
+            { id: 'email', label: 'Email Investigation', icon: Mail },
             { id: 'privacy', label: 'Privacy Assessment', icon: Lock },
             { id: 'history', label: 'Scan History', icon: History },
           ].map((tab) => {
@@ -948,6 +1069,42 @@ export default function FootprintPage() {
                     </div>
                   )}
                 </div>
+
+                {domainResult.registration && (
+                  <div className="rounded-xl border border-slate-800 bg-[#111C2E] p-5 space-y-2 text-xs">
+                    <h3 className="font-display text-sm font-semibold text-[#F8FAFC]">Domain Registration (RDAP)</h3>
+                    {domainResult.registration.available ? (
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-1">
+                        <div>
+                          <p className="text-[#94A3B8]">Registrar</p>
+                          <p className="font-medium text-[#F8FAFC] mt-0.5">{domainResult.registration.registrar ?? 'Not listed'}</p>
+                        </div>
+                        <div>
+                          <p className="text-[#94A3B8]">Registered</p>
+                          <p className="font-mono text-[#F8FAFC] mt-0.5 tabular-nums">
+                            {domainResult.registration.createdAt ? domainResult.registration.createdAt.slice(0, 10) : 'Not listed'}
+                          </p>
+                        </div>
+                        <div>
+                          <p className="text-[#94A3B8]">Expires</p>
+                          <p className="font-mono text-[#F8FAFC] mt-0.5 tabular-nums">
+                            {domainResult.registration.expiresAt ? domainResult.registration.expiresAt.slice(0, 10) : 'Not listed'}
+                          </p>
+                        </div>
+                      </div>
+                    ) : (
+                      <p className="text-[#94A3B8]">{domainResult.registration.note}</p>
+                    )}
+                  </div>
+                )}
+
+                {domainResult.sourcesChecked && domainResult.sourcesChecked.length > 0 && (
+                  <EvidenceLedgerCard
+                    sourcesChecked={domainResult.sourcesChecked}
+                    threatIntelMatches={domainResult.threatIntelMatches}
+                    limitations={domainResult.limitations}
+                  />
+                )}
               </div>
             )}
           </div>
@@ -1165,6 +1322,140 @@ export default function FootprintPage() {
                     ))}
                   </div>
                 </div>
+
+                {ipResult.sourcesChecked && ipResult.sourcesChecked.length > 0 && (
+                  <EvidenceLedgerCard
+                    sourcesChecked={ipResult.sourcesChecked}
+                    threatIntelMatches={ipResult.threatIntelMatches}
+                    limitations={ipResult.limitations}
+                  />
+                )}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Tab: Safe URL Investigation */}
+        {activeTab === 'url' && (
+          <div className="space-y-6">
+            <form onSubmit={handleUrlAnalyze} className="rounded-xl border border-slate-800 bg-[#111C2E] p-5 space-y-4">
+              <div>
+                <h2 className="font-display text-base font-semibold text-[#F8FAFC]">
+                  Safe URL Investigation &amp; Indicator Check
+                </h2>
+                <p className="text-xs text-[#94A3B8] mt-1">
+                  Validates URL syntax, flags deceptive phishing structures, resolves DNS, checks TLS certificates,
+                  and queries reachable threat intelligence feeds without opening the destination page from the server.
+                </p>
+              </div>
+              <div className="flex flex-col sm:flex-row gap-3">
+                <input
+                  type="url"
+                  value={urlInput}
+                  onChange={(e) => setUrlInput(e.target.value)}
+                  placeholder="https://example.com/login"
+                  aria-label="URL to investigate"
+                  className="flex-1 px-3.5 py-2.5 rounded-lg border border-slate-700 bg-[#080D18] text-sm text-[#F8FAFC] focus:outline-none focus:border-[#3B82F6]"
+                />
+                <button
+                  type="submit"
+                  disabled={urlLoading}
+                  className="px-5 py-2.5 rounded-lg bg-[#3B82F6] text-sm font-medium text-white hover:bg-blue-500 disabled:opacity-60 whitespace-nowrap"
+                >
+                  {urlLoading ? 'Inspecting...' : 'Investigate URL'}
+                </button>
+              </div>
+              {urlError && (
+                <p className="text-xs text-[#EF4444] flex items-center gap-1.5">
+                  <AlertCircle className="w-4 h-4 shrink-0" />
+                  {urlError}
+                </p>
+              )}
+            </form>
+
+            {urlResult && (
+              <div className="space-y-5">
+                <div className="rounded-xl border border-slate-800 bg-[#111C2E] p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                  <div className="min-w-0">
+                    <p className="text-xs text-[#22D3EE] uppercase tracking-wider">{urlResult.riskTier}</p>
+                    <h3 className="font-display text-lg font-bold text-[#F8FAFC] break-all mt-0.5">{urlResult.hostname}</h3>
+                    <p className="text-xs font-mono text-[#94A3B8] break-all mt-1">{urlResult.url}</p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    <span className="font-mono text-2xl font-bold text-[#F8FAFC] tabular-nums mr-2">
+                      {urlResult.exposureScore}<span className="text-xs text-[#94A3B8]">/100</span>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={handleSaveUrlReport}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-700 bg-[#0D1525] text-xs font-medium text-[#F8FAFC] hover:border-slate-500"
+                    >
+                      <Save className="w-3.5 h-3.5" />
+                      Save Report
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleExportUrlPdf}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#3B82F6] text-xs font-medium text-white hover:bg-blue-500"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      Export PDF
+                    </button>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+                  <div className="rounded-lg border border-slate-800 bg-[#111C2E] p-3.5">
+                    <p className="text-[#94A3B8]">Transport</p>
+                    <p className="font-medium text-[#F8FAFC] mt-1">{urlResult.syntaxChecks.isHttps ? 'HTTPS (TLS)' : 'Plain HTTP'}</p>
+                  </div>
+                  <div className="rounded-lg border border-slate-800 bg-[#111C2E] p-3.5">
+                    <p className="text-[#94A3B8]">TLS Certificate</p>
+                    <p className="font-medium text-[#F8FAFC] mt-1">
+                      {urlResult.tls.available ? (urlResult.tls.valid ? 'Valid' : 'Warning') : 'Unavailable'}
+                    </p>
+                  </div>
+                  <div className="rounded-lg border border-slate-800 bg-[#111C2E] p-3.5">
+                    <p className="text-[#94A3B8]">Subdomain Depth</p>
+                    <p className="font-mono text-[#F8FAFC] mt-1 tabular-nums">{urlResult.syntaxChecks.subdomainDepth}</p>
+                  </div>
+                  <div className="rounded-lg border border-slate-800 bg-[#111C2E] p-3.5">
+                    <p className="text-[#94A3B8]">URLhaus Feed</p>
+                    <p className="font-medium text-[#F8FAFC] mt-1">{urlResult.urlhaus.status}</p>
+                  </div>
+                </div>
+
+                <div className="rounded-xl border border-slate-800 bg-[#111C2E] p-5">
+                  <h3 className="font-display text-base font-semibold text-[#F8FAFC] mb-4">
+                    Observations &amp; Guidance ({urlResult.findings.length})
+                  </h3>
+                  {urlResult.findings.length === 0 ? (
+                    <p className="text-sm text-[#22C55E] flex items-center gap-2">
+                      <CheckCircle2 className="w-4 h-4" />
+                      No suspicious URL patterns or feed hits triggered in checked sources. Always verify unexpected links before signing in.
+                    </p>
+                  ) : (
+                    <div className="divide-y divide-slate-800/80">
+                      {urlResult.findings.map((f) => (
+                        <div key={f.id} className="py-4 first:pt-0 last:pb-0 space-y-1.5">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <p className="font-medium text-sm text-[#F8FAFC]">{f.title}</p>
+                            <SeverityLabel severity={f.severity} />
+                          </div>
+                          <p className="text-xs font-mono text-[#22D3EE] break-all">{f.evidence}</p>
+                          <p className="text-xs text-[#94A3B8]">{f.explanation}</p>
+                          <p className="text-xs text-[#22C55E]">Action: {f.recommendation}</p>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                <EvidenceLedgerCard
+                  sourcesChecked={urlResult.sourcesChecked}
+                  threatIntelMatches={urlResult.threatIntelMatches}
+                  limitations={urlResult.limitations}
+                />
               </div>
             )}
           </div>
@@ -1290,17 +1581,17 @@ export default function FootprintPage() {
           </div>
         )}
 
-        {/* Tab 4: Email Posture & Checklist */}
+        {/* Tab 4: Email Exposure Investigation */}
         {activeTab === 'email' && (
           <div className="space-y-6">
             <form onSubmit={handleEmailChecklist} className="rounded-xl border border-slate-800 bg-[#111C2E] p-5 space-y-4">
               <div>
                 <h2 className="font-display text-base font-semibold text-[#F8FAFC]">
-                  Email Domain Posture & Exposure Checklist
+                  Email Exposure Investigation &amp; Mail Posture
                 </h2>
                 <p className="text-xs text-[#94A3B8] mt-1">
-                  Inspects mail domain authentication (MX, SPF, DMARC) and provides a responsible breach-hygiene
-                  checklist without querying or displaying leaked passwords.
+                  Uses the free public XposedOrNot breach API (no API key required), verifies mail domain DNS
+                  (MX, SPF, DMARC), and cross-references reachable threat feeds. Never scrapes or displays passwords.
                 </p>
               </div>
               <div className="flex flex-col sm:flex-row gap-3">
@@ -1315,70 +1606,210 @@ export default function FootprintPage() {
                 <button
                   type="submit"
                   disabled={emailLoading}
-                  className="px-5 py-2.5 rounded-lg bg-[#3B82F6] text-sm font-medium text-white hover:bg-blue-500 disabled:opacity-60 whitespace-nowrap"
+                  className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-lg bg-[#3B82F6] text-sm font-medium text-white hover:bg-blue-500 disabled:opacity-60 whitespace-nowrap"
                 >
-                  {emailLoading ? 'Checking...' : 'Check Mail Posture'}
+                  {emailLoading && <RefreshCw className="w-4 h-4 animate-spin" />}
+                  {emailLoading ? 'Investigating...' : 'Investigate Email'}
                 </button>
               </div>
               {emailError && <p className="text-xs text-[#EF4444]">{emailError}</p>}
             </form>
 
-            {emailResult && (
-              <div className="rounded-xl border border-slate-800 bg-[#111C2E] p-5 space-y-4">
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                  <div>
-                    <h3 className="font-display text-base font-semibold text-[#F8FAFC]">
-                      {emailResult.emailDomain}
-                    </h3>
-                    <p className="text-xs text-[#F97316] mt-1">{emailResult.breachDatabaseStatus}</p>
-                  </div>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={handleSaveEmailReport}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-700 bg-[#0D1525] text-xs font-medium text-[#F8FAFC] hover:border-slate-500"
-                    >
-                      <Save className="w-3.5 h-3.5" />
-                      Save Report
-                    </button>
-                    <button
-                      type="button"
-                      onClick={handleExportEmailPdf}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#3B82F6] text-xs font-medium text-white hover:bg-blue-500"
-                    >
-                      <Download className="w-3.5 h-3.5" />
-                      Export PDF
-                    </button>
-                  </div>
+            {emailLoading && (
+              <div
+                role="status"
+                aria-live="polite"
+                className="rounded-xl border border-slate-800 bg-[#111C2E] p-5 flex items-center gap-3 text-sm text-[#CBD5E1]"
+              >
+                <RefreshCw className="w-4 h-4 text-[#22D3EE] animate-spin shrink-0" />
+                <div>
+                  <p className="font-medium text-[#F8FAFC]">Running live email exposure investigation…</p>
+                  <p className="text-xs text-[#94A3B8] mt-0.5">
+                    Querying XposedOrNot free public API (no key required), mail DNS (MX, SPF, DMARC), and reachable threat feeds.
+                  </p>
                 </div>
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
-                  <div className="rounded-lg border border-slate-800 bg-[#0D1525] p-3">
-                    <p className="text-[#94A3B8]">Mail Exchange (MX)</p>
-                    <p className="font-medium text-[#F8FAFC] mt-1">
-                      {emailResult.domainMailPosture.hasMx ? 'Configured' : 'Not Detected'}
-                    </p>
+              </div>
+            )}
+
+            {!emailLoading && emailResult && (
+              <div className="space-y-5">
+                <div className="rounded-xl border border-slate-800 bg-[#111C2E] p-5 space-y-4">
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span
+                          className={`text-xs font-mono font-semibold ${
+                            emailResult.breachCheckOutcome === 'matches_found'
+                              ? 'text-[#EF4444]'
+                              : emailResult.breachCheckOutcome === 'no_matches'
+                                ? 'text-[#22C55E]'
+                                : 'text-[#F59E0B]'
+                          }`}
+                        >
+                          {emailResult.investigationStatus}
+                        </span>
+                        {emailResult.riskSummary && (
+                          <span className="text-[11px] font-mono px-2 py-0.5 rounded border border-red-500/30 bg-red-500/10 text-red-300">
+                            Risk: {emailResult.riskSummary.label} ({emailResult.riskSummary.score}/100)
+                          </span>
+                        )}
+                      </div>
+                      <h3 className="font-display text-base font-semibold text-[#F8FAFC] mt-1 break-all">
+                        {emailResult.email} ({emailResult.emailDomain})
+                      </h3>
+                      <p
+                        className={`text-xs mt-1 ${
+                          emailResult.breachCheckOutcome === 'matches_found'
+                            ? 'text-red-300'
+                            : emailResult.breachCheckOutcome === 'no_matches'
+                              ? 'text-[#22C55E]'
+                              : 'text-[#F59E0B]'
+                        }`}
+                      >
+                        {emailResult.breachDatabaseStatus}
+                      </p>
+                      <p className="text-[11px] text-[#94A3B8] mt-1.5">
+                        Source: {emailResult.primaryBreachProvider || 'XposedOrNot (Free Public API)'} · Investigated:{' '}
+                        {new Date(emailResult.checkedAt).toLocaleString()}
+                      </p>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={handleSaveEmailReport}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-700 bg-[#0D1525] text-xs font-medium text-[#F8FAFC] hover:border-slate-500"
+                      >
+                        <Save className="w-3.5 h-3.5" />
+                        Save Report
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleExportEmailPdf}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#3B82F6] text-xs font-medium text-white hover:bg-blue-500"
+                      >
+                        <Download className="w-3.5 h-3.5" />
+                        Export PDF
+                      </button>
+                    </div>
                   </div>
-                  <div className="rounded-lg border border-slate-800 bg-[#0D1525] p-3">
-                    <p className="text-[#94A3B8]">SPF Record</p>
-                    <p className="font-medium text-[#F8FAFC] mt-1">
-                      {emailResult.domainMailPosture.hasSpf ? 'Present' : 'Missing'}
-                    </p>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+                    <div className="rounded-lg border border-slate-800 bg-[#0D1525] p-3">
+                      <p className="text-[#94A3B8]">Mail Exchange (MX)</p>
+                      <p className="font-medium text-[#F8FAFC] mt-1">
+                        {emailResult.domainMailPosture.hasMx ? 'Configured' : 'Not Detected'}
+                      </p>
+                    </div>
+                    <div className="rounded-lg border border-slate-800 bg-[#0D1525] p-3">
+                      <p className="text-[#94A3B8]">SPF Record</p>
+                      <p className="font-medium text-[#F8FAFC] mt-1">
+                        {emailResult.domainMailPosture.hasSpf ? 'Present' : 'Missing'}
+                      </p>
+                    </div>
+                    <div className="rounded-lg border border-slate-800 bg-[#0D1525] p-3">
+                      <p className="text-[#94A3B8]">DMARC Record</p>
+                      <p className="font-medium text-[#F8FAFC] mt-1">
+                        {emailResult.domainMailPosture.hasDmarc ? 'Present' : 'Missing'}
+                      </p>
+                    </div>
                   </div>
-                  <div className="rounded-lg border border-slate-800 bg-[#0D1525] p-3">
-                    <p className="text-[#94A3B8]">DMARC Record</p>
-                    <p className="font-medium text-[#F8FAFC] mt-1">
-                      {emailResult.domainMailPosture.hasDmarc ? 'Present' : 'Missing'}
-                    </p>
-                  </div>
+
+                  {emailResult.breachCheckOutcome === 'no_matches' && (
+                    <div className="rounded-lg border border-emerald-500/30 bg-emerald-500/5 p-3.5 text-xs text-emerald-200">
+                      Zero matching breach records were returned by {emailResult.primaryBreachProvider || 'XposedOrNot'} at{' '}
+                      {new Date(emailResult.checkedAt).toLocaleString()}. This does not guarantee the address has never
+                      appeared in private or unindexed leaks.
+                    </div>
+                  )}
+
+                  {(emailResult.breachCheckOutcome === 'rate_limited' || emailResult.breachCheckOutcome === 'unavailable') && (
+                    <div className="rounded-lg border border-amber-500/30 bg-amber-500/5 p-3.5 text-xs text-amber-200">
+                      {emailResult.breachCheckOutcome === 'rate_limited'
+                        ? `The public breach API temporarily rate-limited this request${emailResult.retryAfterSeconds ? ` (retry in ~${emailResult.retryAfterSeconds}s)` : ''}. This is NOT a clean result — no breach findings were fabricated.`
+                        : 'The breach lookup service could not be reached for this investigation. This is NOT a clean result — no breach findings were fabricated.'}
+                    </div>
+                  )}
+
+                  {emailResult.breaches.length > 0 && (
+                    <div className="rounded-lg border border-red-500/30 bg-[#0D1525] p-4 space-y-3 text-xs">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <p className="font-semibold text-[#F8FAFC]">
+                          Reported Breach Matches ({emailResult.totalBreachesReported ?? emailResult.breaches.length})
+                          {(emailResult.totalBreachesReported ?? 0) > emailResult.breaches.length && (
+                            <span className="font-normal text-[#94A3B8]">
+                              {' '}
+                              · showing {emailResult.breaches.length} most recent
+                            </span>
+                          )}
+                        </p>
+                        <a
+                          href="https://xposedornot.com/"
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="text-[11px] text-[#22D3EE] hover:underline"
+                        >
+                          Source: XposedOrNot
+                        </a>
+                      </div>
+                      <div className="divide-y divide-slate-800 max-h-[28rem] overflow-y-auto pr-1">
+                        {emailResult.breaches.map((b, idx) => (
+                          <div key={`${b.name}-${idx}`} className="py-3 first:pt-0 last:pb-0 space-y-1.5">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <p className="font-semibold text-[#F8FAFC]">
+                                {b.name}
+                                {b.domain && <span className="font-normal text-[#94A3B8]"> · {b.domain}</span>}
+                              </p>
+                              <div className="flex flex-wrap items-center gap-2 text-[11px] text-[#94A3B8]">
+                                {b.breachDate && <span>Date: {b.breachDate}</span>}
+                                {b.isVerified && (
+                                  <span className="text-[#22C55E] font-medium">Verified</span>
+                                )}
+                              </div>
+                            </div>
+                            {(b.industry || b.exposedRecords) && (
+                              <p className="text-[11px] text-[#94A3B8]">
+                                {[
+                                  b.industry ? `Sector: ${b.industry}` : null,
+                                  b.exposedRecords ? `${b.exposedRecords.toLocaleString()} records reported` : null,
+                                ]
+                                  .filter(Boolean)
+                                  .join(' · ')}
+                              </p>
+                            )}
+                            {b.description && (
+                              <p className="text-[#CBD5E1] leading-relaxed">{b.description}</p>
+                            )}
+                            {b.dataClasses.length > 0 && (
+                              <p className="text-[#94A3B8]">
+                                <span className="text-[#CBD5E1]">Exposed data:</span> {b.dataClasses.join(', ')}
+                              </p>
+                            )}
+                            <p className="text-[11px] text-slate-500">
+                              Attribution: {b.sourceName}
+                              {b.addedDate ? ` · Indexed: ${new Date(b.addedDate).toLocaleDateString()}` : ''}
+                            </p>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  <ul className="space-y-2 text-sm text-[#94A3B8]">
+                    {emailResult.checklist.map((item, idx) => (
+                      <li key={idx} className="flex items-start gap-2">
+                        <ShieldCheck className="w-4 h-4 text-[#22C55E] shrink-0 mt-0.5" />
+                        <span>{item}</span>
+                      </li>
+                    ))}
+                  </ul>
                 </div>
-                <ul className="space-y-2 text-sm text-[#94A3B8]">
-                  {emailResult.checklist.map((item, idx) => (
-                    <li key={idx} className="flex items-start gap-2">
-                      <ShieldCheck className="w-4 h-4 text-[#22C55E] shrink-0 mt-0.5" />
-                      <span>{item}</span>
-                    </li>
-                  ))}
-                </ul>
+
+                {emailResult.sourcesChecked && emailResult.sourcesChecked.length > 0 && (
+                  <EvidenceLedgerCard
+                    sourcesChecked={emailResult.sourcesChecked}
+                    threatIntelMatches={emailResult.threatIntelMatches}
+                    limitations={emailResult.limitations}
+                  />
+                )}
               </div>
             )}
           </div>
@@ -1724,6 +2155,30 @@ export default function FootprintPage() {
                               )}
                               <button
                                 type="button"
+                                onClick={() => {
+                                  exportReportToPdf({
+                                    reportType: item.assetType,
+                                    assetIdentifier: item.assetIdentifier,
+                                    exposureScore: item.exposureScore,
+                                    summary: item.summary,
+                                    findings: (item.findings ?? []).map((f) => ({
+                                      ...f,
+                                      confidence: 'Recorded',
+                                    })),
+                                    recommendations: item.recommendations ?? [],
+                                    sourcesChecked: item.sourcesChecked,
+                                    limitations: item.limitations,
+                                    createdAt: item.createdAt,
+                                  });
+                                  showToast('History PDF downloaded.', 'success');
+                                }}
+                                aria-label={`Download PDF report for ${item.assetIdentifier}`}
+                                className="p-2 rounded-lg border border-slate-700 text-[#94A3B8] hover:text-[#22D3EE] hover:border-cyan-500/40"
+                              >
+                                <Download className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
                                 onClick={() => handleDeleteHistoryItem(item.id)}
                                 aria-label={`Delete scan history for ${item.assetIdentifier}`}
                                 className="p-2 rounded-lg border border-slate-700 text-[#94A3B8] hover:text-[#EF4444] hover:border-red-500/40"
@@ -1758,6 +2213,14 @@ export default function FootprintPage() {
                                       <li key={idx}>• {rec}</li>
                                     ))}
                                   </ul>
+                                </div>
+                              )}
+                              {item.sourcesChecked && item.sourcesChecked.length > 0 && (
+                                <div className="border-t border-slate-800/80 pt-3">
+                                  <EvidenceLedgerCard
+                                    sourcesChecked={item.sourcesChecked}
+                                    limitations={item.limitations ?? []}
+                                  />
                                 </div>
                               )}
                             </div>

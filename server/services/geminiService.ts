@@ -23,7 +23,7 @@ export async function callGeminiIntelligence(params: {
     return {
       ok: false,
       code: 'NO_KEY',
-      message: 'GEMINI_API_KEY is not configured in environment secrets. Showing deterministic platform intelligence instead.',
+      message: 'AI summary credentials are not configured in this environment. Showing deterministic platform intelligence instead.',
     };
   }
 

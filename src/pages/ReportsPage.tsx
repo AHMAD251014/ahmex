@@ -8,11 +8,15 @@ import { useToast } from '../context/ToastContext.tsx';
 import { exportReportToPdf } from '../utils/pdfExport.ts';
 import type { SavedReport } from '../types/ahmex.ts';
 
+import { EvidenceLedgerCard } from '../components/EvidenceLedgerCard.tsx';
+
 const REPORT_TYPE_LABEL: Record<SavedReport['reportType'], string> = {
   domain: 'DOMAIN',
   ip: 'IP ADDRESS',
+  url: 'URL',
   username: 'USERNAME',
   privacy: 'PRIVACY',
+  email: 'EMAIL',
   email_checklist: 'EMAIL POSTURE',
 };
 
@@ -237,6 +241,14 @@ export default function ReportsPage() {
                             <li key={idx}>• {rec}</li>
                           ))}
                         </ul>
+                      </div>
+                    )}
+                    {rep.sourcesChecked && rep.sourcesChecked.length > 0 && (
+                      <div className="border-t border-slate-800/80 pt-3">
+                        <EvidenceLedgerCard
+                          sourcesChecked={rep.sourcesChecked}
+                          limitations={rep.limitations ?? []}
+                        />
                       </div>
                     )}
                   </div>

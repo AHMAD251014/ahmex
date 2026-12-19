@@ -3,7 +3,9 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import type {
   AcademyProgressState,
+  FootprintAssetType,
   SavedReport,
+  SourceEvidenceEntry,
   ThreatIncident,
   ThreatIngestionMeta,
   ThreatSyncLog,
@@ -26,7 +28,7 @@ export interface StoredUser {
 export interface StoredAssessment {
   id: string;
   userId: string;
-  assetType: 'domain' | 'ip' | 'username' | 'privacy' | 'email_checklist';
+  assetType: FootprintAssetType;
   assetIdentifier: string;
   exposureScore: number;
   summary: string;
@@ -37,6 +39,8 @@ export interface StoredAssessment {
     recommendation: string;
   }>;
   recommendations?: string[];
+  sourcesChecked?: SourceEvidenceEntry[];
+  limitations?: string[];
   createdAt: string;
 }
 

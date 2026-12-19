@@ -91,14 +91,7 @@ router.post('/register', authLimiter, (req, res) => {
   setSessionCookie(req, res, token);
   res.status(201).json({
     token,
-    user: {
-      id: newUser.id,
-      displayName: newUser.displayName,
-      email: newUser.email,
-      role: newUser.role,
-      organization: newUser.organization,
-      createdAt: newUser.createdAt,
-    },
+    user: toPublicUser(newUser),
   });
 });
 
@@ -121,14 +114,7 @@ router.post('/login', authLimiter, (req, res) => {
   setSessionCookie(req, res, token);
   res.json({
     token,
-    user: {
-      id: user.id,
-      displayName: user.displayName,
-      email: user.email,
-      role: user.role,
-      organization: user.organization,
-      createdAt: user.createdAt,
-    },
+    user: toPublicUser(user),
   });
 });
 
@@ -155,14 +141,7 @@ router.post('/demo-workspace', authLimiter, (req, res) => {
   setSessionCookie(req, res, token);
   res.json({
     token,
-    user: {
-      id: user.id,
-      displayName: user.displayName,
-      email: user.email,
-      role: user.role,
-      organization: user.organization,
-      createdAt: user.createdAt,
-    },
+    user: toPublicUser(user),
   });
 });
 
@@ -197,8 +176,9 @@ router.post('/reset-password/confirm', authLimiter, (req, res) => {
     res.status(400).json({ error: 'Reset code has expired.' });
     return;
   }
-  const candidateHash = crypto.createHash('sha256').update(parsed.data.code.toUpperCase()).digest('hex');
-  if (candidateHash !== user.resetCodeHash) {
+  const candidateHash = crypto.createHash('sha256').update(parsed.data.code.toUpperCase()).digest();
+  const storedHash = Buffer.from(user.resetCodeHash, 'hex');
+  if (candidateHash.length !== storedHash.length || !crypto.timingSafeEqual(candidateHash, storedHash)) {
     res.status(400).json({ error: 'Invalid reset verification code.' });
     return;
   }

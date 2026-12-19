@@ -74,6 +74,20 @@ function assertAllowedFeedUrl(url: string): URL {
   return parsed;
 }
 
+function parseAbuseChDate(raw: string | undefined, fallbackIso: string): string {
+  if (!raw) return fallbackIso;
+  const trimmed = raw.trim();
+  if (!trimmed) return fallbackIso;
+  // abuse.ch emits formats like "2026-12-19 16:40:00 UTC", "2026-12-19 16:40:00", or ISO 8601
+  const normalized = trimmed
+    .replace(/\s+UTC$/i, 'Z')
+    .replace(/^(\d{4}-\d{2}-\d{2})\s+(\d{2}:\d{2}:\d{2})(Z?)$/, (_, d: string, t: string, z: string) => `${d}T${t}${z || 'Z'}`);
+  const ms = Date.parse(normalized);
+  if (Number.isFinite(ms)) return new Date(ms).toISOString();
+  const rawMs = Date.parse(trimmed);
+  return Number.isFinite(rawMs) ? new Date(rawMs).toISOString() : fallbackIso;
+}
+
 async function safeFetchWithRetry(
   url: string,
   init: RequestInit = {},
@@ -698,8 +712,8 @@ async function fetchFeodoTracker(): Promise<{ records: ThreatIncident[]; log: Th
       const coords = mapCountryToCoords(item.country);
       const malware = sanitizeFeedText(item.malware || 'Botnet C2', 60);
       const isOnline = item.status === 'online';
-      const firstSeen = item.first_seen ? new Date(item.first_seen.replace(' ', 'T') + 'Z').toISOString() : syncedAt;
-      const lastSeen = item.last_online ? new Date(item.last_online).toISOString() : syncedAt;
+      const firstSeen = parseAbuseChDate(item.first_seen, syncedAt);
+      const lastSeen = parseAbuseChDate(item.last_online, syncedAt);
       return {
         id: `feodo-${item.ip_address}-${item.port ?? 0}`,
         title: `Feodo Tracker C2 Indicator: ${malware} (${item.ip_address}:${item.port ?? ''})`,
@@ -1152,7 +1166,7 @@ async function fetchAbuseChFeeds(): Promise<Array<{ records: ThreatIncident[]; l
         const defanged = sanitizeFeedText(u.url, 200).replace(/^http/i, 'hxxp');
         const isPhish = (u.tags ?? []).some((t) => /phish/i.test(t));
         const category = isPhish ? 'Phishing' : 'Malware';
-        const pub = u.date_added ? new Date(u.date_added.replace(' ', 'T') + 'Z').toISOString() : syncedAt;
+        const pub = parseAbuseChDate(u.date_added, syncedAt);
         return {
           id: `urlhaus-${u.id}`,
           title: `URLhaus Indicator: ${sanitizeFeedText(u.threat || 'Malware Delivery', 80)}`,
@@ -1220,7 +1234,7 @@ async function fetchAbuseChFeeds(): Promise<Array<{ records: ThreatIncident[]; l
         data?: Array<{ id: string; ioc: string; threat_type?: string; malware_printable?: string; confidence_level?: number; first_seen?: string; last_seen?: string }>;
       };
       const records: ThreatIncident[] = (json.data ?? []).slice(0, 8).map((item) => {
-        const pub = item.first_seen ? new Date(item.first_seen.replace(' ', 'T') + 'Z').toISOString() : syncedAt;
+        const pub = parseAbuseChDate(item.first_seen, syncedAt);
         const malware = sanitizeFeedText(item.malware_printable || item.threat_type || 'Malware IOC', 80);
         return {
           id: `threatfox-${item.id}`,
@@ -1238,7 +1252,7 @@ async function fetchAbuseChFeeds(): Promise<Array<{ records: ThreatIncident[]; l
           sourceUrl: 'https://threatfox.abuse.ch/',
           sourcePublishedAt: pub,
           firstSeenAt: pub,
-          lastSeenAt: item.last_seen ? new Date(item.last_seen.replace(' ', 'T') + 'Z').toISOString() : syncedAt,
+          lastSeenAt: parseAbuseChDate(item.last_seen, syncedAt),
           ingestedAt: syncedAt,
           lastUpdatedAt: syncedAt,
           verificationStatus: 'Reported',
@@ -1289,7 +1303,7 @@ async function fetchAbuseChFeeds(): Promise<Array<{ records: ThreatIncident[]; l
         data?: Array<{ sha256_hash: string; signature?: string; file_name?: string; first_seen?: string; tags?: string[] }>;
       };
       const records: ThreatIncident[] = (json.data ?? []).slice(0, 6).map((item) => {
-        const pub = item.first_seen ? new Date(item.first_seen.replace(' ', 'T') + 'Z').toISOString() : syncedAt;
+        const pub = parseAbuseChDate(item.first_seen, syncedAt);
         const sig = sanitizeFeedText(item.signature || 'Unclassified Malware Sample', 80);
         return {
           id: `mb-${item.sha256_hash.slice(0, 16)}`,

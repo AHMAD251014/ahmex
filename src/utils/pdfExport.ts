@@ -89,6 +89,54 @@ export function exportReportToPdf(report: Omit<SavedReport, 'id' | 'userId' | 'c
     y += lines.length * 13 + 6;
   });
 
-  const safeName = report.assetIdentifier.replace(/[^a-z0-9.-]/gi, '_');
+  if (report.sourcesChecked && report.sourcesChecked.length > 0) {
+    ensureSpace(60);
+    y += 8;
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(12);
+    doc.setTextColor(15, 23, 42);
+    doc.text(`Sources Checked (${report.sourcesChecked.length})`, margin, y);
+    y += 16;
+
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(9.5);
+    doc.setTextColor(51, 65, 85);
+    for (const src of report.sourcesChecked) {
+      ensureSpace(34);
+      const header = `[${src.status}] ${src.provider} (${new Date(src.checkedAt).toISOString()})`;
+      const headerLines = doc.splitTextToSize(header, maxWidth) as string[];
+      doc.setFont('helvetica', 'bold');
+      doc.text(headerLines, margin, y);
+      y += headerLines.length * 12;
+
+      doc.setFont('helvetica', 'normal');
+      const detail = src.url ? `${src.summary} — ${src.url}` : src.summary;
+      const detailLines = doc.splitTextToSize(detail, maxWidth) as string[];
+      doc.text(detailLines, margin, y);
+      y += detailLines.length * 12 + 6;
+    }
+  }
+
+  if (report.limitations && report.limitations.length > 0) {
+    ensureSpace(50);
+    y += 6;
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(11);
+    doc.setTextColor(15, 23, 42);
+    doc.text('Investigation Limitations', margin, y);
+    y += 14;
+
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(9);
+    doc.setTextColor(71, 85, 105);
+    for (const lim of report.limitations) {
+      ensureSpace(24);
+      const lines = doc.splitTextToSize(`• ${lim}`, maxWidth) as string[];
+      doc.text(lines, margin, y);
+      y += lines.length * 11 + 4;
+    }
+  }
+
+  const safeName = report.assetIdentifier.replace(/[^a-z0-9.-]/gi, '_').slice(0, 64);
   doc.save(`ahmex-report-${safeName}.pdf`);
 }

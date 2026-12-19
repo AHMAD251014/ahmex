@@ -331,8 +331,8 @@ export default function LandingPage() {
                   : [
                       { provider: 'CISA', status: 'success', dataMode: 'live', message: 'Known Exploited Vulnerabilities catalog' },
                       { provider: 'URLhaus', status: 'success', dataMode: 'live', message: 'abuse.ch malicious URL indicators' },
-                      { provider: 'AlienVault OTX', status: 'unavailable', dataMode: 'demonstration', message: 'Optional OTX_API_KEY pulse adapter' },
-                      { provider: 'AbuseIPDB', status: 'unavailable', dataMode: 'demonstration', message: 'Optional ABUSEIPDB_API_KEY IP reputation adapter' },
+                      { provider: 'AlienVault OTX', status: 'unavailable', dataMode: 'demonstration', message: 'Optional pulse intelligence adapter' },
+                      { provider: 'AbuseIPDB', status: 'unavailable', dataMode: 'demonstration', message: 'Optional IP reputation adapter' },
                     ]
                 ).map((src) => (
                   <div key={src.provider} className="py-3 flex items-center justify-between gap-4">
