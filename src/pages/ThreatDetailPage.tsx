@@ -5,6 +5,7 @@ import { AppShell } from '../components/AppShell.tsx';
 import { CATEGORY_COLOR_MAP, SeverityLabel } from '../components/SeverityText.tsx';
 import { useAuth } from '../context/AuthContext.tsx';
 import { safeExternalUrl } from '../utils/urlSafety.ts';
+import { LOCATION_CATEGORY_META } from '../utils/regionalIntel.ts';
 import type { ThreatIncident } from '../types/ahmex.ts';
 
 export default function ThreatDetailPage() {
@@ -221,17 +222,73 @@ export default function ThreatDetailPage() {
                   </p>
                 </div>
                 <div className="rounded-lg border border-slate-800 bg-[#111C2E] p-3">
-                  <p className="text-[#94A3B8]">Last Updated</p>
-                  <p className="font-medium text-[#F8FAFC] mt-0.5 tabular-nums">
-                    {new Date(incident.lastUpdatedAt).toLocaleString()}
+                  <p className="text-[#94A3B8]">Location Type</p>
+                  <p className="font-medium text-[#F8FAFC] mt-0.5">
+                    {LOCATION_CATEGORY_META[incident.locationCategory ?? 'unknown']?.shortLabel}
                   </p>
                 </div>
+                <div className="rounded-lg border border-slate-800 bg-[#111C2E] p-3">
+                  <p className="text-[#94A3B8]">First Seen</p>
+                  <p className="font-medium text-[#F8FAFC] mt-0.5 tabular-nums">
+                    {new Date(incident.firstSeenAt ?? incident.sourcePublishedAt).toLocaleString()}
+                  </p>
+                </div>
+                <div className="rounded-lg border border-slate-800 bg-[#111C2E] p-3">
+                  <p className="text-[#94A3B8]">Last Seen</p>
+                  <p className="font-medium text-[#F8FAFC] mt-0.5 tabular-nums">
+                    {new Date(incident.lastSeenAt ?? incident.lastUpdatedAt).toLocaleString()}
+                  </p>
+                </div>
+                {incident.ingestedAt && (
+                  <div className="rounded-lg border border-slate-800 bg-[#111C2E] p-3">
+                    <p className="text-[#94A3B8]">Ingested by AHMEX</p>
+                    <p className="font-medium text-[#F8FAFC] mt-0.5 tabular-nums">
+                      {new Date(incident.ingestedAt).toLocaleString()}
+                    </p>
+                  </div>
+                )}
               </div>
+
+              {incident.locationNote && (
+                <div className="mt-4 rounded-lg border border-amber-500/30 bg-amber-950/20 p-3.5 text-xs text-amber-200 leading-relaxed">
+                  <span className="font-semibold">Geolocation Context:</span> {incident.locationNote}
+                </div>
+              )}
+
+              {(incident.threatActor || incident.campaign) && (
+                <div className="mt-3 rounded-lg border border-slate-800 bg-[#111C2E] p-3.5 text-xs space-y-1">
+                  {incident.threatActor && (
+                    <p className="text-[#F8FAFC]">
+                      <span className="text-[#94A3B8]">Reported Threat Actor:</span> {incident.threatActor}
+                    </p>
+                  )}
+                  {incident.campaign && (
+                    <p className="text-[#F8FAFC]">
+                      <span className="text-[#94A3B8]">Reported Campaign:</span> {incident.campaign}
+                    </p>
+                  )}
+                </div>
+              )}
 
               {incident.indicatorValue && (
                 <div className="mt-4 rounded-lg border border-slate-800 bg-[#111C2E] p-3.5">
                   <p className="text-xs text-[#94A3B8] mb-1">Observed Indicator (Defanged)</p>
                   <p className="font-mono text-xs text-[#22D3EE] break-all">{incident.indicatorValue}</p>
+                </div>
+              )}
+
+              {incident.mitreTechniques && incident.mitreTechniques.length > 0 && (
+                <div className="mt-3 rounded-lg border border-slate-800 bg-[#111C2E] p-3.5 space-y-2">
+                  <p className="text-xs font-medium text-[#F8FAFC]">MITRE ATT&CK Mappings</p>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+                    {incident.mitreTechniques.map((tech) => (
+                      <div key={tech.id} className="rounded border border-slate-800 bg-[#0D1525] px-2.5 py-1.5">
+                        <span className="font-mono text-[#22D3EE] mr-1.5">{tech.id}</span>
+                        <span className="text-[#F8FAFC]">{tech.name}</span>
+                        <p className="text-[10px] text-[#94A3B8] mt-0.5">{tech.tactic}</p>
+                      </div>
+                    ))}
+                  </div>
                 </div>
               )}
 
@@ -245,9 +302,25 @@ export default function ThreatDetailPage() {
 
             <section className="rounded-xl border border-slate-800 bg-[#0D1525] p-5 sm:p-6 space-y-5 text-sm">
               <div>
-                <h3 className="font-display font-semibold text-[#F8FAFC] mb-1.5">Description</h3>
+                <h3 className="font-display font-semibold text-[#F8FAFC] mb-1.5">Reported Facts & Description</h3>
                 <p className="text-[#94A3B8] leading-relaxed">{incident.description}</p>
               </div>
+              {incident.supportingEvidence && incident.supportingEvidence.length > 0 && (
+                <div>
+                  <h3 className="font-display font-semibold text-[#F8FAFC] mb-1.5">Supporting Evidence</h3>
+                  <ul className="space-y-1 text-xs text-[#94A3B8]">
+                    {incident.supportingEvidence.map((ev, idx) => (
+                      <li key={idx} className="break-all">• {ev}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+              {incident.analystAssessment && (
+                <div className="rounded-lg border border-slate-700/80 bg-[#111C2E]/80 p-3.5 text-xs">
+                  <p className="font-semibold text-[#F8FAFC] mb-1">Analyst Assessment (Separated from Raw Facts)</p>
+                  <p className="text-[#94A3B8] leading-relaxed">{incident.analystAssessment}</p>
+                </div>
+              )}
               <div>
                 <h3 className="font-display font-semibold text-[#F8FAFC] mb-1.5">Potential Impact</h3>
                 <p className="text-[#94A3B8] leading-relaxed">{incident.potentialImpact}</p>

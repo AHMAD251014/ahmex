@@ -17,7 +17,38 @@ export type ThreatRegion =
   | 'Africa'
   | 'Oceania';
 
-export type ThreatSourceName = 'CISA' | 'URLhaus' | 'AlienVault OTX' | 'AbuseIPDB' | 'AHMEX Advisory';
+export type ThreatSourceName =
+  | 'CISA'
+  | 'PKCERT'
+  | 'CERT-In'
+  | 'INCD'
+  | 'URLhaus'
+  | 'ThreatFox'
+  | 'MalwareBazaar'
+  | 'Feodo Tracker'
+  | 'NVD'
+  | 'AlienVault OTX'
+  | 'AbuseIPDB'
+  | 'TheHackerNews'
+  | 'BleepingComputer'
+  | 'SANS ISC'
+  | 'AHMEX Advisory';
+
+export type FocusCountryCode = 'PK' | 'IN' | 'IL';
+
+export type LocationCategory =
+  | 'confirmed_incident_location'
+  | 'target_country'
+  | 'indicator_infrastructure_location'
+  | 'unknown';
+
+export type SourceHealthState = 'LIVE' | 'RECENT' | 'STALE' | 'OFFLINE' | 'UNVERIFIED';
+
+export interface MitreTechnique {
+  id: string;
+  name: string;
+  tactic: string;
+}
 
 export type VerificationStatus = 'Confirmed' | 'Reported' | 'Under Investigation' | 'Unverified';
 
@@ -38,9 +69,13 @@ export interface ThreatIncident {
   description: string;
   affectedSector?: string;
   country: string;
+  countryCode?: string;
+  focusCountries?: FocusCountryCode[];
   region: ThreatRegion;
   latitude: number;
   longitude: number;
+  locationCategory?: LocationCategory;
+  locationNote?: string;
   sourceLat?: number;
   sourceLng?: number;
   sourceCountry?: string;
@@ -48,6 +83,9 @@ export interface ThreatIncident {
   sourceName: ThreatSourceName;
   sourceUrl: string;
   sourcePublishedAt: string;
+  firstSeenAt?: string;
+  lastSeenAt?: string;
+  ingestedAt?: string;
   lastUpdatedAt: string;
   verificationStatus: VerificationStatus;
   confidence: number; // 0 - 100
@@ -56,6 +94,13 @@ export interface ThreatIncident {
   potentialImpact: string;
   recommendedActions: string[];
   indicatorValue?: string;
+  mitreTechniques?: MitreTechnique[];
+  threatActor?: string;
+  campaign?: string;
+  supportingEvidence?: string[];
+  analystAssessment?: string;
+  isCriticalInfrastructure?: boolean;
+  tags?: string[];
 }
 
 export interface ThreatFilterState {
@@ -63,6 +108,8 @@ export interface ThreatFilterState {
   categories: ThreatCategory[];
   severities: ThreatSeverity[];
   regions: ThreatRegion[];
+  countries?: string[];
+  locationCategories?: LocationCategory[];
   sources: ThreatSourceName[];
   statuses: VerificationStatus[];
   timePeriod: '24h' | '7d' | '30d' | '90d' | 'all' | 'custom';
@@ -74,12 +121,68 @@ export interface ThreatFilterState {
 export interface ThreatSyncLog {
   id: string;
   provider: ThreatSourceName;
+  scope?: FocusCountryCode | 'Global';
   status: 'success' | 'degraded' | 'unavailable';
+  healthState?: SourceHealthState;
   dataMode: DataFreshnessMode;
   recordsProcessed: number;
+  newRecords?: number;
+  updatedRecords?: number;
+  failedRequests?: number;
   message: string;
   syncedAt: string;
+  lastSuccessAt?: string;
+  freshnessThresholdMinutes?: number;
+  durationMs?: number;
+  providerUrl?: string;
+  authRequired?: boolean;
+  retryCount?: number;
   configured: boolean;
+}
+
+export interface ThreatIngestionMeta {
+  lastPipelineRunAt: string;
+  lastSuccessAt?: string;
+  totalNew: number;
+  totalUpdated: number;
+  totalDeduplicated: number;
+  totalFailedSources: number;
+  syncIntervalSeconds: number;
+  overallState: SourceHealthState;
+}
+
+export interface RegionalCountrySummary {
+  code: FocusCountryCode;
+  name: string;
+  certName: string;
+  certUrl: string;
+  totalRecords: number;
+  liveRecords: number;
+  demoRecords: number;
+  criticalCount: number;
+  vulnerabilityCount: number;
+  phishingCount: number;
+  malwareCount: number;
+  ransomwareCount: number;
+  ddosCount: number;
+  dataBreachCount: number;
+  criticalInfraCount: number;
+  actorCampaignCount: number;
+  lastSyncedAt?: string;
+  primarySourceState: SourceHealthState;
+  byCategory: Array<{ category: string; count: number }>;
+  bySeverity: Array<{ severity: string; count: number }>;
+  sourcesPresent: Array<{ source: ThreatSourceName; count: number; state: SourceHealthState }>;
+  recentIncidents: ThreatIncident[];
+  coverageNote: string;
+}
+
+export interface RegionalComparisonData {
+  countries: RegionalCountrySummary[];
+  trendSeries: Array<{ date: string; PK: number; IN: number; IL: number }>;
+  categoryComparison: Array<{ category: string; PK: number; IN: number; IL: number }>;
+  severityComparison: Array<{ severity: string; PK: number; IN: number; IL: number }>;
+  disclaimer: string;
 }
 
 export interface ThreatStatistics {
@@ -283,6 +386,12 @@ export interface ScamAnalysisResult {
 export interface UserPreferences {
   showDemoBanner: boolean;
   aiExplanationsEnabled: boolean;
+  alertCriticalAdvisories?: boolean;
+  alertHighConfidenceIndicators?: boolean;
+  alertMajorIncidents?: boolean;
+  alertExploitedVulnerabilities?: boolean;
+  alertSyncFailures?: boolean;
+  alertFocusCountries?: FocusCountryCode[];
 }
 
 export interface UserProfile {

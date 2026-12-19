@@ -1,9 +1,10 @@
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { KeyRound, Lock, ShieldCheck } from 'lucide-react';
+import { Bell, KeyRound, Lock, ShieldCheck } from 'lucide-react';
 import { AppShell } from '../components/AppShell.tsx';
 import { useAuth } from '../context/AuthContext.tsx';
 import { useToast } from '../context/ToastContext.tsx';
+import type { FocusCountryCode, UserPreferences } from '../types/ahmex.ts';
 
 export default function SettingsPage() {
   const { user, isAuthenticated, authChecked, preferences, updateProfile, changePassword, logout } = useAuth();
@@ -18,10 +19,10 @@ export default function SettingsPage() {
   const [pwSaving, setPwSaving] = useState(false);
   const [pwError, setPwError] = useState<string | null>(null);
 
-  const isDemoAccount = user?.email.toLowerCase() === 'demo@ahmex.workspace';
+  const isDemoAccount = user?.email.toLowerCase() === 'demo-workspace@ahmex.local';
 
   const handleTogglePreference = async (
-    key: 'showDemoBanner' | 'aiExplanationsEnabled',
+    key: Exclude<keyof UserPreferences, 'alertFocusCountries'>,
     value: boolean,
   ) => {
     setSavingPref(true);
@@ -31,6 +32,19 @@ export default function SettingsPage() {
       showToast('Preference saved to your account.', 'success');
     } else {
       showToast(res.error || 'Could not save preference.', 'error');
+    }
+  };
+
+  const handleToggleFocusCountry = async (code: FocusCountryCode) => {
+    const current = preferences.alertFocusCountries ?? ['PK', 'IN', 'IL'];
+    const next = current.includes(code) ? current.filter((c) => c !== code) : [...current, code];
+    setSavingPref(true);
+    const res = await updateProfile({ preferences: { alertFocusCountries: next } });
+    setSavingPref(false);
+    if (res.ok) {
+      showToast('Alert regions updated.', 'success');
+    } else {
+      showToast(res.error || 'Could not save alert regions.', 'error');
     }
   };
 
@@ -120,6 +134,97 @@ export default function SettingsPage() {
                 className="accent-[#3B82F6] w-4 h-4 shrink-0"
               />
             </label>
+          </div>
+
+          <div className="rounded-xl border border-slate-800 bg-[#111C2E] p-6 space-y-4">
+            <div className="flex items-center gap-2 text-sm font-medium text-[#F8FAFC]">
+              <Bell className="w-4 h-4 text-[#22D3EE]" />
+              <h2 className="font-display text-base font-semibold">Threat Alert & Notification Preferences</h2>
+            </div>
+            <p className="text-xs text-[#94A3B8]">
+              Controls which intelligence events appear inside your header Notifications panel. No private account
+              details are shared externally.
+            </p>
+            <div className="space-y-3 pt-1">
+              {(
+                [
+                  {
+                    key: 'alertCriticalAdvisories',
+                    title: 'New Critical Advisories',
+                    desc: 'Show critical-severity alerts and national CERT urgent advisories.',
+                  },
+                  {
+                    key: 'alertHighConfidenceIndicators',
+                    title: 'High-Confidence Malicious Indicators',
+                    desc: 'Highlight live indicators with 90%+ source confidence.',
+                  },
+                  {
+                    key: 'alertExploitedVulnerabilities',
+                    title: 'Exploited Vulnerabilities (KEV)',
+                    desc: 'Surface actively exploited CVE entries published by CISA.',
+                  },
+                  {
+                    key: 'alertMajorIncidents',
+                    title: 'Major Reported Incidents',
+                    desc: 'Include high-impact ransomware, DDoS, or data breach disclosures.',
+                  },
+                  {
+                    key: 'alertSyncFailures',
+                    title: 'Source Synchronization Failures',
+                    desc: 'Display warnings when official CERT or OSINT feeds are offline or rate-limited.',
+                  },
+                ] as const
+              ).map((item) => {
+                const checked =
+                  item.key === 'alertSyncFailures'
+                    ? Boolean(preferences[item.key])
+                    : preferences[item.key] !== false;
+                return (
+                  <label key={item.key} className="flex items-center justify-between gap-4 text-sm cursor-pointer">
+                    <div>
+                      <p className="font-medium text-[#F8FAFC]">{item.title}</p>
+                      <p className="text-xs text-[#94A3B8]">{item.desc}</p>
+                    </div>
+                    <input
+                      type="checkbox"
+                      disabled={savingPref}
+                      checked={checked}
+                      onChange={(e) => void handleTogglePreference(item.key, e.target.checked)}
+                      className="accent-[#3B82F6] w-4 h-4 shrink-0"
+                    />
+                  </label>
+                );
+              })}
+            </div>
+            <div className="pt-3 border-t border-slate-800 space-y-2">
+              <p className="text-xs font-medium text-[#F8FAFC]">Focus Monitoring Regions</p>
+              <div className="flex flex-wrap gap-2">
+                {(
+                  [
+                    { code: 'PK', label: 'Pakistan (PK)' },
+                    { code: 'IN', label: 'India (IN)' },
+                    { code: 'IL', label: 'Israel (IL)' },
+                  ] as const
+                ).map((c) => {
+                  const active = (preferences.alertFocusCountries ?? ['PK', 'IN', 'IL']).includes(c.code);
+                  return (
+                    <button
+                      key={c.code}
+                      type="button"
+                      disabled={savingPref}
+                      onClick={() => void handleToggleFocusCountry(c.code)}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-medium border transition-colors ${
+                        active
+                          ? 'bg-[#3B82F6]/20 border-[#3B82F6] text-[#F8FAFC]'
+                          : 'bg-[#080D18] border-slate-700 text-[#94A3B8]'
+                      }`}
+                    >
+                      {c.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
           </div>
 
           <div className="rounded-xl border border-slate-800 bg-[#111C2E] p-6 space-y-4">

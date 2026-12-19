@@ -126,7 +126,7 @@ export function toPublicUser(user: {
   email: string;
   role: 'analyst' | 'member';
   organization?: string;
-  preferences?: { showDemoBanner: boolean; aiExplanationsEnabled: boolean };
+  preferences?: UserProfile['preferences'];
   createdAt: string;
 }): UserProfile {
   return {
@@ -135,7 +135,16 @@ export function toPublicUser(user: {
     email: user.email,
     role: user.role,
     organization: user.organization,
-    preferences: user.preferences ?? { showDemoBanner: true, aiExplanationsEnabled: true },
+    preferences: {
+      showDemoBanner: user.preferences?.showDemoBanner ?? true,
+      aiExplanationsEnabled: user.preferences?.aiExplanationsEnabled ?? true,
+      alertCriticalAdvisories: user.preferences?.alertCriticalAdvisories ?? true,
+      alertHighConfidenceIndicators: user.preferences?.alertHighConfidenceIndicators ?? true,
+      alertMajorIncidents: user.preferences?.alertMajorIncidents ?? true,
+      alertExploitedVulnerabilities: user.preferences?.alertExploitedVulnerabilities ?? true,
+      alertSyncFailures: user.preferences?.alertSyncFailures ?? false,
+      alertFocusCountries: user.preferences?.alertFocusCountries ?? ['PK', 'IN', 'IL'],
+    },
     createdAt: user.createdAt,
   };
 }

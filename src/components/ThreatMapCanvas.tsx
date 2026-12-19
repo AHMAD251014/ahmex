@@ -6,9 +6,11 @@ import {
   type GeoJSONSource,
   type MapLayerMouseEvent,
 } from 'maplibre-gl';
-import type { ThreatCategory, ThreatIncident } from '../types/ahmex.ts';
+import type { FocusCountryCode, ThreatCategory, ThreatIncident } from '../types/ahmex.ts';
 import { CATEGORY_COLOR_MAP } from './SeverityText.tsx';
 import { WORLD_CONTINENTS_GEOJSON } from '../data/worldContinents.ts';
+import { FOCUS_COUNTRIES_GEOJSON } from '../data/worldFocusCountries.ts';
+import { FOCUS_COUNTRIES, LOCATION_CATEGORY_META } from '../utils/regionalIntel.ts';
 
 // Point MapLibre to static worker script served from /public so Vite pre-bundling never breaks worker resolution
 setWorkerUrl('/maplibre-gl-worker.js');
@@ -19,7 +21,9 @@ interface ThreatMapCanvasProps {
   onSelectIncident: (incident: ThreatIncident) => void;
   enabledCategories: ThreatCategory[];
   onToggleCategory: (category: ThreatCategory) => void;
+  focusCountry?: FocusCountryCode | 'GLOBAL';
   resetViewSignal?: number;
+  heightClass?: string;
 }
 
 const ALL_CATEGORIES: ThreatCategory[] = [
@@ -80,6 +84,7 @@ function buildIncidentGeoJson(incidents: ThreatIncident[]) {
         category: item.category,
         severity: item.severity,
         color: CATEGORY_COLOR_MAP[item.category]?.hex ?? '#3B82F6',
+        strokeColor: LOCATION_CATEGORY_META[item.locationCategory ?? 'unknown']?.colorHex ?? '#94A3B8',
         country: item.country,
         recordType: item.recordType,
       },
@@ -126,7 +131,9 @@ export function ThreatMapCanvas({
   onSelectIncident,
   enabledCategories,
   onToggleCategory,
+  focusCountry,
   resetViewSignal,
+  heightClass,
 }: ThreatMapCanvasProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<MapLibreMap | null>(null);
@@ -163,6 +170,10 @@ export function ThreatMapCanvas({
           continents: {
             type: 'geojson',
             data: WORLD_CONTINENTS_GEOJSON,
+          },
+          'focus-countries': {
+            type: 'geojson',
+            data: FOCUS_COUNTRIES_GEOJSON,
           },
           graticule: {
             type: 'geojson',
@@ -202,6 +213,25 @@ export function ThreatMapCanvas({
             paint: {
               'line-color': '#1E3A5F',
               'line-width': 1,
+            },
+          },
+          {
+            id: 'focus-countries-fill',
+            type: 'fill',
+            source: 'focus-countries',
+            paint: {
+              'fill-color': ['get', 'fillColor'],
+              'fill-opacity': 0.16,
+            },
+          },
+          {
+            id: 'focus-countries-outline',
+            type: 'line',
+            source: 'focus-countries',
+            paint: {
+              'line-color': ['get', 'lineColor'],
+              'line-width': 1.8,
+              'line-opacity': 0.85,
             },
           },
           {
@@ -285,8 +315,8 @@ export function ThreatMapCanvas({
             paint: {
               'circle-color': ['get', 'color'],
               'circle-radius': 7,
-              'circle-stroke-width': 2,
-              'circle-stroke-color': '#080D18',
+              'circle-stroke-width': 2.2,
+              'circle-stroke-color': ['get', 'strokeColor'],
             },
           },
         ],
@@ -377,12 +407,27 @@ export function ThreatMapCanvas({
 
   useEffect(() => {
     const map = mapRef.current;
+    if (!map || !focusCountry) return;
+    if (focusCountry === 'GLOBAL') {
+      map.flyTo({ center: [12, 20], zoom: 1.45, duration: 550 });
+      return;
+    }
+    const target = FOCUS_COUNTRIES[focusCountry];
+    if (target) {
+      map.flyTo({ center: target.center, zoom: target.zoom, duration: 600 });
+    }
+  }, [focusCountry]);
+
+  useEffect(() => {
+    const map = mapRef.current;
     if (!map || !resetViewSignal) return;
     map.flyTo({ center: [12, 20], zoom: 1.45, duration: 500 });
   }, [resetViewSignal]);
 
   return (
-    <div className="relative w-full h-[420px] lg:h-[520px] rounded-xl border border-slate-800 bg-[#080D18] overflow-hidden">
+    <div
+      className={`relative w-full ${heightClass ?? 'h-[420px] lg:h-[520px]'} rounded-xl border border-slate-800 bg-[#080D18] overflow-hidden`}
+    >
       <div
         ref={containerRef}
         data-testid="threatmap-canvas"
@@ -390,9 +435,9 @@ export function ThreatMapCanvas({
         className="w-full h-full"
       />
 
-      <div className="absolute bottom-3 left-3 right-3 sm:right-auto sm:max-w-md rounded-lg border border-slate-800/90 bg-[#0D1525]/95 backdrop-blur px-3 py-2.5 text-xs">
-        <div className="flex items-center justify-between gap-2 mb-2">
-          <span className="font-medium text-[#F8FAFC]">Threat Categories & Line Encoding</span>
+      <div className="absolute bottom-3 left-3 right-3 sm:right-auto sm:max-w-lg rounded-lg border border-slate-800/90 bg-[#0D1525]/95 backdrop-blur px-3 py-2.5 text-xs space-y-2">
+        <div className="flex items-center justify-between gap-2">
+          <span className="font-medium text-[#F8FAFC]">Threat Categories & Legend</span>
           <span className="text-[11px] text-[#94A3B8] tabular-nums">{incidents.length} plotted</span>
         </div>
         <div className="flex flex-wrap gap-1.5">
@@ -420,6 +465,33 @@ export function ThreatMapCanvas({
               </button>
             );
           })}
+        </div>
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 pt-1.5 border-t border-slate-800/80 text-[10px] text-[#94A3B8]">
+          <span className="text-[#F8FAFC] font-medium">Ring:</span>
+          {(['confirmed_incident_location', 'target_country', 'indicator_infrastructure_location', 'unknown'] as const).map(
+            (key) => (
+              <span key={key} className="inline-flex items-center gap-1 whitespace-nowrap">
+                <span
+                  className="w-2 h-2 rounded-full border-2 bg-transparent shrink-0"
+                  style={{ borderColor: LOCATION_CATEGORY_META[key].colorHex }}
+                  aria-hidden="true"
+                />
+                {LOCATION_CATEGORY_META[key].shortLabel}
+              </span>
+            ),
+          )}
+        </div>
+        <div className="flex flex-wrap items-center gap-3 text-[10px] text-[#94A3B8]">
+          <span className="text-[#F8FAFC] font-medium">Highlighted:</span>
+          <span className="inline-flex items-center gap-1">
+            <span className="w-2.5 h-2 rounded-xs bg-[#22C55E]/40 border border-[#4ADE80]" /> Pakistan
+          </span>
+          <span className="inline-flex items-center gap-1">
+            <span className="w-2.5 h-2 rounded-xs bg-[#3B82F6]/40 border border-[#60A5FA]" /> India
+          </span>
+          <span className="inline-flex items-center gap-1">
+            <span className="w-2.5 h-2 rounded-xs bg-[#22D3EE]/40 border border-[#67E8F9]" /> Israel
+          </span>
         </div>
       </div>
     </div>

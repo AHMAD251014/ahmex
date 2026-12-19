@@ -1,7 +1,14 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import type { AcademyProgressState, SavedReport, ThreatSyncLog, UserPreferences } from '../../src/types/ahmex.ts';
+import type {
+  AcademyProgressState,
+  SavedReport,
+  ThreatIncident,
+  ThreatIngestionMeta,
+  ThreatSyncLog,
+  UserPreferences,
+} from '../../src/types/ahmex.ts';
 
 export interface StoredUser {
   id: string;
@@ -39,6 +46,8 @@ interface DatabaseSchema {
   assessments: StoredAssessment[];
   academyProgress: Record<string, AcademyProgressState>;
   syncLogs: ThreatSyncLog[];
+  cachedIncidents?: ThreatIncident[];
+  threatIngestionMeta?: ThreatIngestionMeta;
 }
 
 const DATA_DIR = path.resolve(process.cwd(), 'server', 'data');
@@ -50,6 +59,7 @@ const DEFAULT_DB: DatabaseSchema = {
   assessments: [],
   academyProgress: {},
   syncLogs: [],
+  cachedIncidents: [],
 };
 
 function ensureDbDir() {
@@ -73,6 +83,8 @@ export function loadDb(): DatabaseSchema {
       assessments: Array.isArray(parsed.assessments) ? parsed.assessments : [],
       academyProgress: parsed.academyProgress && typeof parsed.academyProgress === 'object' ? parsed.academyProgress : {},
       syncLogs: Array.isArray(parsed.syncLogs) ? parsed.syncLogs : [],
+      cachedIncidents: Array.isArray(parsed.cachedIncidents) ? parsed.cachedIncidents : [],
+      threatIngestionMeta: parsed.threatIngestionMeta,
     };
   } catch {
     return structuredClone(DEFAULT_DB);

@@ -5,6 +5,7 @@ import type { ThreatIncident } from '../types/ahmex.ts';
 import { CATEGORY_COLOR_MAP, SeverityLabel } from './SeverityText.tsx';
 import { useAuth } from '../context/AuthContext.tsx';
 import { safeExternalUrl } from '../utils/urlSafety.ts';
+import { LOCATION_CATEGORY_META } from '../utils/regionalIntel.ts';
 
 export function IncidentDetailDrawer({
   incident,
@@ -116,6 +117,12 @@ export function IncidentDetailDrawer({
             </p>
           </div>
           <div>
+            <p className="text-[#94A3B8]">Location Type</p>
+            <p className="font-medium text-[#F8FAFC] mt-0.5">
+              {LOCATION_CATEGORY_META[incident.locationCategory ?? 'unknown']?.shortLabel}
+            </p>
+          </div>
+          <div>
             <p className="text-[#94A3B8]">Affected Sector / Target</p>
             <p className="font-medium text-[#F8FAFC] mt-0.5">{incident.affectedSector || 'Cross-sector'}</p>
           </div>
@@ -126,17 +133,69 @@ export function IncidentDetailDrawer({
             </p>
           </div>
           <div>
-            <p className="text-[#94A3B8]">Last Updated</p>
+            <p className="text-[#94A3B8]">First Seen</p>
             <p className="font-medium text-[#F8FAFC] mt-0.5 tabular-nums">
-              {new Date(incident.lastUpdatedAt).toLocaleString()}
+              {new Date(incident.firstSeenAt ?? incident.sourcePublishedAt).toLocaleString()}
             </p>
           </div>
+          <div>
+            <p className="text-[#94A3B8]">Last Seen</p>
+            <p className="font-medium text-[#F8FAFC] mt-0.5 tabular-nums">
+              {new Date(incident.lastSeenAt ?? incident.lastUpdatedAt).toLocaleString()}
+            </p>
+          </div>
+          {incident.ingestedAt && (
+            <div className="col-span-2">
+              <p className="text-[#94A3B8]">Ingested by AHMEX</p>
+              <p className="font-medium text-[#F8FAFC] mt-0.5 tabular-nums">
+                {new Date(incident.ingestedAt).toLocaleString()}
+              </p>
+            </div>
+          )}
         </div>
+
+        {incident.locationNote && (
+          <div className="rounded-lg border border-amber-500/30 bg-amber-950/20 p-3 text-xs text-amber-200 leading-relaxed">
+            <span className="font-semibold">Geolocation Context:</span> {incident.locationNote}
+          </div>
+        )}
+
+        {(incident.threatActor || incident.campaign) && (
+          <div className="rounded-lg border border-slate-800 bg-[#111C2E] p-3.5 text-xs space-y-1">
+            {incident.threatActor && (
+              <p className="text-[#F8FAFC]">
+                <span className="text-[#94A3B8]">Reported Threat Actor:</span> {incident.threatActor}
+              </p>
+            )}
+            {incident.campaign && (
+              <p className="text-[#F8FAFC]">
+                <span className="text-[#94A3B8]">Reported Campaign:</span> {incident.campaign}
+              </p>
+            )}
+          </div>
+        )}
 
         {incident.indicatorValue && (
           <div className="rounded-lg border border-slate-800 bg-[#111C2E] p-3.5">
             <p className="text-xs text-[#94A3B8] mb-1">Observed Indicator (Defanged)</p>
             <p className="font-mono text-xs text-[#22D3EE] break-all">{incident.indicatorValue}</p>
+          </div>
+        )}
+
+        {incident.mitreTechniques && incident.mitreTechniques.length > 0 && (
+          <div className="rounded-lg border border-slate-800 bg-[#111C2E] p-3.5 space-y-2">
+            <p className="text-xs font-medium text-[#F8FAFC]">MITRE ATT&CK Mappings</p>
+            <div className="space-y-1.5 text-xs">
+              {incident.mitreTechniques.map((tech) => (
+                <div key={tech.id} className="flex items-start justify-between gap-2">
+                  <span className="text-[#F8FAFC]">
+                    <span className="font-mono text-[#22D3EE] mr-1.5">{tech.id}</span>
+                    {tech.name}
+                  </span>
+                  <span className="text-[#94A3B8] text-[11px] shrink-0">{tech.tactic}</span>
+                </div>
+              ))}
+            </div>
           </div>
         )}
 
@@ -148,9 +207,27 @@ export function IncidentDetailDrawer({
         )}
 
         <div>
-          <h3 className="font-display font-semibold text-[#F8FAFC] mb-1.5">Description</h3>
+          <h3 className="font-display font-semibold text-[#F8FAFC] mb-1.5">Reported Facts & Description</h3>
           <p className="text-[#94A3B8] leading-relaxed">{incident.description}</p>
         </div>
+
+        {incident.supportingEvidence && incident.supportingEvidence.length > 0 && (
+          <div>
+            <h3 className="font-display font-semibold text-[#F8FAFC] mb-1.5">Supporting Evidence</h3>
+            <ul className="space-y-1 text-xs text-[#94A3B8]">
+              {incident.supportingEvidence.map((ev, idx) => (
+                <li key={idx} className="break-all">• {ev}</li>
+              ))}
+            </ul>
+          </div>
+        )}
+
+        {incident.analystAssessment && (
+          <div className="rounded-lg border border-slate-700/80 bg-[#111C2E]/80 p-3.5 text-xs">
+            <p className="font-semibold text-[#F8FAFC] mb-1">Analyst Assessment (Separated from Raw Facts)</p>
+            <p className="text-[#94A3B8] leading-relaxed">{incident.analystAssessment}</p>
+          </div>
+        )}
 
         <div>
           <h3 className="font-display font-semibold text-[#F8FAFC] mb-1.5">Potential Impact</h3>

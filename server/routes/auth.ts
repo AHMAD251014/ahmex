@@ -45,6 +45,12 @@ const ProfilePatchSchema = z.object({
     .object({
       showDemoBanner: z.boolean().optional(),
       aiExplanationsEnabled: z.boolean().optional(),
+      alertCriticalAdvisories: z.boolean().optional(),
+      alertHighConfidenceIndicators: z.boolean().optional(),
+      alertMajorIncidents: z.boolean().optional(),
+      alertExploitedVulnerabilities: z.boolean().optional(),
+      alertSyncFailures: z.boolean().optional(),
+      alertFocusCountries: z.array(z.enum(['PK', 'IN', 'IL'])).max(3).optional(),
     })
     .optional(),
 });
@@ -258,10 +264,27 @@ profileRouter.patch('/', requireAuth, (req: AuthenticatedRequest, res) => {
   if (parsed.data.displayName) user.displayName = parsed.data.displayName;
   if (parsed.data.organization !== undefined) user.organization = parsed.data.organization || undefined;
   if (parsed.data.preferences) {
-    const existing = user.preferences ?? { showDemoBanner: true, aiExplanationsEnabled: true };
+    const existing = user.preferences ?? {
+      showDemoBanner: true,
+      aiExplanationsEnabled: true,
+      alertCriticalAdvisories: true,
+      alertHighConfidenceIndicators: true,
+      alertMajorIncidents: true,
+      alertExploitedVulnerabilities: true,
+      alertSyncFailures: false,
+      alertFocusCountries: ['PK', 'IN', 'IL'],
+    };
     user.preferences = {
       showDemoBanner: parsed.data.preferences.showDemoBanner ?? existing.showDemoBanner,
       aiExplanationsEnabled: parsed.data.preferences.aiExplanationsEnabled ?? existing.aiExplanationsEnabled,
+      alertCriticalAdvisories: parsed.data.preferences.alertCriticalAdvisories ?? existing.alertCriticalAdvisories ?? true,
+      alertHighConfidenceIndicators:
+        parsed.data.preferences.alertHighConfidenceIndicators ?? existing.alertHighConfidenceIndicators ?? true,
+      alertMajorIncidents: parsed.data.preferences.alertMajorIncidents ?? existing.alertMajorIncidents ?? true,
+      alertExploitedVulnerabilities:
+        parsed.data.preferences.alertExploitedVulnerabilities ?? existing.alertExploitedVulnerabilities ?? true,
+      alertSyncFailures: parsed.data.preferences.alertSyncFailures ?? existing.alertSyncFailures ?? false,
+      alertFocusCountries: parsed.data.preferences.alertFocusCountries ?? existing.alertFocusCountries ?? ['PK', 'IN', 'IL'],
     };
   }
   saveDb(db);

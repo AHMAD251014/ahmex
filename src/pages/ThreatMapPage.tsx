@@ -10,18 +10,23 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
-import { Crosshair, Filter, RefreshCw, RotateCcw, Search } from 'lucide-react';
+import { Link } from 'react-router-dom';
+import { Crosshair, Filter, Radar, RefreshCw, RotateCcw, Search } from 'lucide-react';
 import { AppShell } from '../components/AppShell.tsx';
 import { ThreatMapCanvas } from '../components/ThreatMapCanvas.tsx';
 import { IncidentDetailDrawer } from '../components/IncidentDetailDrawer.tsx';
+import { SourceHealthIndicator } from '../components/SourceHealthBadge.tsx';
 import { CATEGORY_COLOR_MAP, SeverityLabel } from '../components/SeverityText.tsx';
 import { useAuth } from '../context/AuthContext.tsx';
 import { useToast } from '../context/ToastContext.tsx';
 import { computeThreatStatistics, filterThreatIncidents } from '../utils/threatFilter.ts';
 import type {
+  FocusCountryCode,
+  LocationCategory,
   ThreatCategory,
   ThreatFilterState,
   ThreatIncident,
+  ThreatIngestionMeta,
   ThreatRegion,
   ThreatSeverity,
   ThreatSourceName,
@@ -40,7 +45,23 @@ const CATEGORIES: ThreatCategory[] = [
 ];
 const SEVERITIES: ThreatSeverity[] = ['Critical', 'High', 'Medium', 'Low', 'Unknown'];
 const REGIONS: ThreatRegion[] = ['North America', 'Europe', 'Asia', 'South America', 'Africa', 'Oceania'];
-const SOURCES: ThreatSourceName[] = ['CISA', 'URLhaus', 'AlienVault OTX', 'AbuseIPDB', 'AHMEX Advisory'];
+const SOURCES: ThreatSourceName[] = [
+  'PKCERT',
+  'CERT-In',
+  'INCD',
+  'CISA',
+  'NVD',
+  'Feodo Tracker',
+  'AlienVault OTX',
+  'AbuseIPDB',
+  'URLhaus',
+  'ThreatFox',
+  'MalwareBazaar',
+  'TheHackerNews',
+  'BleepingComputer',
+  'SANS ISC',
+  'AHMEX Advisory',
+];
 const STATUSES: VerificationStatus[] = ['Confirmed', 'Reported', 'Under Investigation', 'Unverified'];
 
 const INITIAL_FILTERS: ThreatFilterState = {
@@ -48,6 +69,8 @@ const INITIAL_FILTERS: ThreatFilterState = {
   categories: [],
   severities: [],
   regions: [],
+  countries: [],
+  locationCategories: [],
   sources: [],
   statuses: [],
   timePeriod: '90d',
@@ -67,6 +90,7 @@ export default function ThreatMapPage() {
   const [dataModeFilter, setDataModeFilter] = useState<'all' | 'live' | 'demonstration'>('all');
   const [selectedIncident, setSelectedIncident] = useState<ThreatIncident | null>(null);
   const [timelineDaysLimit, setTimelineDaysLimit] = useState<number>(90);
+  const [focusCountry, setFocusCountry] = useState<FocusCountryCode | 'GLOBAL'>('GLOBAL');
   const [resetViewSignal, setResetViewSignal] = useState(0);
 
   const fetchThreats = async (force = false) => {
@@ -78,6 +102,7 @@ export default function ThreatMapPage() {
       const data = (await res.json()) as {
         incidents?: ThreatIncident[];
         syncLogs?: ThreatSyncLog[];
+        ingestionMeta?: ThreatIngestionMeta;
         lastSyncedAt?: string;
         error?: string;
       };
@@ -130,8 +155,17 @@ export default function ThreatMapPage() {
     setFilters(INITIAL_FILTERS);
     setDataModeFilter('all');
     setTimelineDaysLimit(90);
+    setFocusCountry('GLOBAL');
     setSelectedIncident(null);
     setResetViewSignal((s) => s + 1);
+  };
+
+  const applyFocusCountry = (code: FocusCountryCode | 'GLOBAL') => {
+    setFocusCountry(code);
+    setFilters((f) => ({
+      ...f,
+      countries: code === 'GLOBAL' ? [] : [code],
+    }));
   };
 
   return (
@@ -194,13 +228,39 @@ export default function ThreatMapPage() {
               <span>Filter Intelligence</span>
             </div>
             <div className="flex flex-wrap items-center gap-2">
+              <div className="flex items-center gap-1 mr-1">
+                {(['GLOBAL', 'PK', 'IN', 'IL'] as const).map((code) => (
+                  <button
+                    key={code}
+                    type="button"
+                    onClick={() => applyFocusCountry(code)}
+                    className={`px-2.5 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap ${
+                      focusCountry === code
+                        ? 'bg-[#3B82F6] text-white'
+                        : 'border border-slate-700 bg-[#0D1525] text-[#94A3B8] hover:text-white'
+                    }`}
+                  >
+                    {code === 'GLOBAL' ? 'Global' : code}
+                  </button>
+                ))}
+              </div>
+              <Link
+                to="/regional"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-cyan-500/40 bg-cyan-950/20 text-xs font-medium text-[#22D3EE] hover:border-cyan-400 whitespace-nowrap"
+              >
+                <Radar className="w-3.5 h-3.5" />
+                Regional Monitor
+              </Link>
               <button
                 type="button"
-                onClick={() => setResetViewSignal((s) => s + 1)}
+                onClick={() => {
+                  setFocusCountry('GLOBAL');
+                  setResetViewSignal((s) => s + 1);
+                }}
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-700 bg-[#0D1525] text-xs font-medium text-[#F8FAFC] hover:border-slate-500 whitespace-nowrap"
               >
                 <Crosshair className="w-3.5 h-3.5" />
-                Reset Map View
+                Reset View
               </button>
               <button
                 type="button"
@@ -395,6 +455,29 @@ export default function ThreatMapPage() {
               </div>
 
               <div className="flex items-center gap-2">
+                <label htmlFor="filter-location-type" className="text-xs text-[#94A3B8]">
+                  Location:
+                </label>
+                <select
+                  id="filter-location-type"
+                  value={filters.locationCategories?.[0] ?? ''}
+                  onChange={(e) =>
+                    setFilters((f) => ({
+                      ...f,
+                      locationCategories: e.target.value ? [e.target.value as LocationCategory] : [],
+                    }))
+                  }
+                  className="px-2.5 py-1 rounded border border-slate-700 bg-[#080D18] text-xs text-[#F8FAFC]"
+                >
+                  <option value="">All Location Types</option>
+                  <option value="confirmed_incident_location">Confirmed Location</option>
+                  <option value="target_country">Target Country</option>
+                  <option value="indicator_infrastructure_location">Hosting / IP Geo</option>
+                  <option value="unknown">Global / Unknown</option>
+                </select>
+              </div>
+
+              <div className="flex items-center gap-2">
                 <label htmlFor="filter-status" className="text-xs text-[#94A3B8]">
                   Status:
                 </label>
@@ -445,6 +528,7 @@ export default function ThreatMapPage() {
               onToggleCategory={(cat) =>
                 setFilters((f) => ({ ...f, categories: toggleItem(f.categories, cat) }))
               }
+              focusCountry={focusCountry}
               resetViewSignal={resetViewSignal}
             />
 
@@ -611,18 +695,11 @@ export default function ThreatMapPage() {
               <div key={log.id} className="rounded-lg border border-slate-800 bg-[#0D1525] p-3.5 text-xs">
                 <div className="flex items-center justify-between gap-2 mb-1">
                   <span className="font-semibold text-[#F8FAFC]">{log.provider}</span>
-                  <span
-                    className={
-                      log.status === 'success'
-                        ? 'text-[#22C55E]'
-                        : log.status === 'degraded'
-                        ? 'text-[#F97316]'
-                        : 'text-[#94A3B8]'
-                    }
-                  >
-                    {log.dataMode === 'live' ? 'Live' : 'Demo Fallback'}
-                  </span>
+                  <SourceHealthIndicator state={log.healthState} />
                 </div>
+                <p className="text-[11px] font-mono text-slate-400 mb-1">
+                  {log.scope ?? 'Global'} · {log.recordsProcessed} rec.
+                </p>
                 <p className="text-[#94A3B8] leading-snug">{log.message}</p>
               </div>
             ))}

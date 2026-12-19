@@ -5,6 +5,7 @@ import LandingPage from './pages/LandingPage.tsx';
 import { LoginPage, RegisterPage } from './pages/AuthPages.tsx';
 import DashboardPage from './pages/DashboardPage.tsx';
 import ThreatMapPage from './pages/ThreatMapPage.tsx';
+import RegionalMonitorPage from './pages/RegionalMonitorPage.tsx';
 import ThreatsPage from './pages/ThreatsPage.tsx';
 import ThreatDetailPage from './pages/ThreatDetailPage.tsx';
 import FootprintPage from './pages/FootprintPage.tsx';
@@ -28,6 +29,7 @@ export default function App() {
             <Route path="/register" element={<RegisterPage />} />
             <Route path="/dashboard" element={<DashboardPage />} />
             <Route path="/threatmap" element={<ThreatMapPage />} />
+            <Route path="/regional" element={<RegionalMonitorPage />} />
             <Route path="/threats" element={<ThreatsPage />} />
             <Route path="/threats/:id" element={<ThreatDetailPage />} />
             <Route path="/footprint" element={<FootprintPage />} />

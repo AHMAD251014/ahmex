@@ -7,6 +7,7 @@ import threatsRouter from './server/routes/threats.ts';
 import footprintRouter, { reportsRouter } from './server/routes/footprint.ts';
 import academyRouter from './server/routes/academy.ts';
 import aiRouter from './server/routes/ai.ts';
+import { startThreatSyncScheduler } from './server/services/threatAdapters.ts';
 
 const PORT = Number(process.env.PORT || 3000);
 const isProduction = process.env.NODE_ENV === 'production';
@@ -62,6 +63,7 @@ async function startServer() {
 
   app.listen(PORT, '0.0.0.0', () => {
     console.log(`AHMEX server listening on http://0.0.0.0:${PORT}`);
+    startThreatSyncScheduler();
   });
 }
 

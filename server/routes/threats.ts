@@ -1,9 +1,22 @@
 import { Router } from 'express';
 import { getThreatIntelligenceBundle } from '../services/threatAdapters.ts';
+import { requireAuth } from '../middleware/auth.ts';
+import { createRateLimiter } from '../middleware/rateLimit.ts';
 import { computeThreatStatistics, filterThreatIncidents } from '../../src/utils/threatFilter.ts';
-import type { ThreatCategory, ThreatFilterState, ThreatRegion, ThreatSeverity, ThreatSourceName, VerificationStatus } from '../../src/types/ahmex.ts';
+import { buildRegionalComparison, computeSourceHealthState, incidentMatchesFocusCountry } from '../../src/utils/regionalIntel.ts';
+import type {
+  FocusCountryCode,
+  LocationCategory,
+  ThreatCategory,
+  ThreatFilterState,
+  ThreatRegion,
+  ThreatSeverity,
+  ThreatSourceName,
+  VerificationStatus,
+} from '../../src/types/ahmex.ts';
 
 const router = Router();
+const syncLimiter = createRateLimiter({ windowMs: 60_000, maxRequests: 4, keyPrefix: 'threats-sync' });
 
 function parseFilterQuery(query: Record<string, unknown>): ThreatFilterState {
   const splitList = (val: unknown): string[] =>
@@ -19,6 +32,8 @@ function parseFilterQuery(query: Record<string, unknown>): ThreatFilterState {
     categories: splitList(query.categories) as ThreatCategory[],
     severities: splitList(query.severities) as ThreatSeverity[],
     regions: splitList(query.regions) as ThreatRegion[],
+    countries: splitList(query.countries),
+    locationCategories: splitList(query.locationCategories) as LocationCategory[],
     sources: splitList(query.sources) as ThreatSourceName[],
     statuses: splitList(query.statuses) as VerificationStatus[],
     timePeriod: (validPeriods.has(timePeriodRaw) ? timePeriodRaw : '90d') as ThreatFilterState['timePeriod'],
@@ -33,18 +48,154 @@ router.get('/', async (req, res) => {
     const forceRefresh = req.query.refresh === 'true';
     const bundle = await getThreatIntelligenceBundle(forceRefresh);
     const filters = parseFilterQuery(req.query as Record<string, unknown>);
-    const filtered = filterThreatIncidents(bundle.incidents, filters);
+    let filtered = filterThreatIncidents(bundle.incidents, filters);
+    if (req.query.dataMode === 'live') {
+      filtered = filtered.filter((i) => i.dataMode === 'live');
+    } else if (req.query.dataMode === 'demonstration') {
+      filtered = filtered.filter((i) => i.dataMode !== 'live');
+    }
     const stats = computeThreatStatistics(filtered);
     res.json({
       incidents: filtered,
       totalUnfiltered: bundle.incidents.length,
       statistics: stats,
-      syncLogs: bundle.syncLogs,
+      syncLogs: bundle.syncLogs.map((l) => ({ ...l, healthState: computeSourceHealthState(l) })),
+      ingestionMeta: bundle.ingestionMeta,
       lastSyncedAt: new Date(bundle.fetchedAtMs).toISOString(),
     });
   } catch (err) {
     res.status(500).json({
       error: err instanceof Error ? err.message : 'Unable to load threat intelligence feeds.',
+    });
+  }
+});
+
+router.get('/regional', async (req, res) => {
+  try {
+    const bundle = await getThreatIntelligenceBundle(false);
+    const filters = parseFilterQuery(req.query as Record<string, unknown>);
+    let filtered = filterThreatIncidents(bundle.incidents, filters);
+    if (req.query.dataMode === 'live') {
+      filtered = filtered.filter((i) => i.dataMode === 'live');
+    } else if (req.query.dataMode === 'demonstration') {
+      filtered = filtered.filter((i) => i.dataMode !== 'live');
+    }
+    const comparison = buildRegionalComparison(filtered, bundle.syncLogs);
+    const focusIncidents = filtered.filter(
+      (item) =>
+        incidentMatchesFocusCountry(item, 'PK') ||
+        incidentMatchesFocusCountry(item, 'IN') ||
+        incidentMatchesFocusCountry(item, 'IL'),
+    );
+    res.json({
+      countries: comparison.countries,
+      focusIncidents,
+      comparison,
+      syncLogs: bundle.syncLogs.map((l) => ({ ...l, healthState: computeSourceHealthState(l) })),
+      ingestionMeta: bundle.ingestionMeta,
+      lastSyncedAt: new Date(bundle.fetchedAtMs).toISOString(),
+    });
+  } catch {
+    res.status(500).json({ error: 'Unable to load regional threat intelligence.' });
+  }
+});
+
+router.get('/comparison', async (req, res) => {
+  try {
+    const bundle = await getThreatIntelligenceBundle(false);
+    const filters = parseFilterQuery(req.query as Record<string, unknown>);
+    const filtered = filterThreatIncidents(bundle.incidents, filters);
+    res.json({
+      comparison: buildRegionalComparison(filtered, bundle.syncLogs),
+      ingestionMeta: bundle.ingestionMeta,
+      lastSyncedAt: new Date(bundle.fetchedAtMs).toISOString(),
+    });
+  } catch {
+    res.status(500).json({ error: 'Unable to build regional comparison.' });
+  }
+});
+
+router.get('/health', async (_req, res) => {
+  try {
+    const bundle = await getThreatIntelligenceBundle(false);
+    const sources = bundle.syncLogs.map((l) => ({
+      ...l,
+      healthState: computeSourceHealthState(l),
+    }));
+    res.json({
+      overallState: bundle.ingestionMeta.overallState,
+      ingestionMeta: bundle.ingestionMeta,
+      sources,
+      lastSyncedAt: new Date(bundle.fetchedAtMs).toISOString(),
+    });
+  } catch {
+    res.status(500).json({ error: 'Failed to retrieve monitoring health status.' });
+  }
+});
+
+router.get('/alerts', async (req, res) => {
+  try {
+    const bundle = await getThreatIntelligenceBundle(false);
+    const countriesParam = typeof req.query.countries === 'string' && req.query.countries.trim()
+      ? (req.query.countries.split(',').map((c) => c.trim().toUpperCase()) as FocusCountryCode[])
+      : [];
+    const includeSyncFailures = req.query.includeSyncFailures !== 'false';
+    const includeCritical = req.query.includeCritical !== 'false';
+    const includeExploited = req.query.includeExploited !== 'false';
+    const includeHighConf = req.query.includeHighConf !== 'false';
+
+    const alerts = bundle.incidents
+      .filter((item) => {
+        if (countriesParam.length > 0) {
+          const matchesAny = countriesParam.some((c) =>
+            c === 'PK' || c === 'IN' || c === 'IL' ? incidentMatchesFocusCountry(item, c) : false,
+          );
+          if (!matchesAny && item.severity !== 'Critical') return false;
+        }
+        const isCritical = includeCritical && item.severity === 'Critical';
+        const isExploited = includeExploited && item.category === 'Vulnerability Exploitation' && item.sourceName === 'CISA';
+        const isHighConf = includeHighConf && item.confidence >= 90 && item.dataMode === 'live';
+        return isCritical || isExploited || isHighConf;
+      })
+      .sort((a, b) => (a.severity === 'Critical' ? 0 : 1) - (b.severity === 'Critical' ? 0 : 1))
+      .slice(0, 6);
+
+    const syncFailures = includeSyncFailures
+      ? bundle.syncLogs
+          .filter((l) => l.status !== 'success')
+          .map((l) => ({
+            provider: l.provider,
+            scope: l.scope ?? 'Global',
+            healthState: computeSourceHealthState(l),
+            message: l.message,
+            syncedAt: l.syncedAt,
+          }))
+      : [];
+
+    res.json({
+      alerts,
+      syncFailures,
+      lastSyncedAt: new Date(bundle.fetchedAtMs).toISOString(),
+    });
+  } catch {
+    res.status(500).json({ error: 'Failed to load alerts.' });
+  }
+});
+
+// Authenticated manual sync trigger with strict rate limiting
+router.post('/sync', syncLimiter, requireAuth, async (_req, res) => {
+  try {
+    const bundle = await getThreatIntelligenceBundle(true);
+    res.json({
+      ok: true,
+      totalRecords: bundle.incidents.length,
+      ingestionMeta: bundle.ingestionMeta,
+      syncLogs: bundle.syncLogs.map((l) => ({ ...l, healthState: computeSourceHealthState(l) })),
+      lastSyncedAt: new Date(bundle.fetchedAtMs).toISOString(),
+    });
+  } catch (err) {
+    res.status(500).json({
+      error: err instanceof Error ? err.message : 'Manual threat sync failed.',
     });
   }
 });
@@ -84,7 +235,8 @@ router.get('/sources', async (_req, res) => {
   try {
     const bundle = await getThreatIntelligenceBundle(false);
     res.json({
-      sources: bundle.syncLogs,
+      sources: bundle.syncLogs.map((l) => ({ ...l, healthState: computeSourceHealthState(l) })),
+      ingestionMeta: bundle.ingestionMeta,
       lastSyncedAt: new Date(bundle.fetchedAtMs).toISOString(),
     });
   } catch {

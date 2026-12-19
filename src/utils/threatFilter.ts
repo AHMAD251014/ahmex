@@ -59,6 +59,22 @@ export function filterThreatIncidents(
     if (filters.regions.length > 0 && !filters.regions.includes(item.region)) {
       return false;
     }
+    if (filters.countries && filters.countries.length > 0) {
+      const normalized = filters.countries.map((c) => c.trim().toUpperCase());
+      const matchesCountry =
+        (item.countryCode && normalized.includes(item.countryCode.toUpperCase())) ||
+        (item.focusCountries && item.focusCountries.some((fc) => normalized.includes(fc.toUpperCase()))) ||
+        normalized.some((c) => item.country.toUpperCase().includes(c));
+      if (!matchesCountry) {
+        return false;
+      }
+    }
+    if (filters.locationCategories && filters.locationCategories.length > 0) {
+      const locCat = item.locationCategory ?? 'unknown';
+      if (!filters.locationCategories.includes(locCat)) {
+        return false;
+      }
+    }
     if (filters.sources.length > 0 && !filters.sources.includes(item.sourceName)) {
       return false;
     }
@@ -78,11 +94,16 @@ export function filterThreatIncidents(
         item.title,
         item.description,
         item.country,
+        item.countryCode ?? '',
+        (item.focusCountries ?? []).join(' '),
         item.region,
         item.category,
         item.sourceName,
         item.affectedSector ?? '',
         item.indicatorValue ?? '',
+        item.threatActor ?? '',
+        item.campaign ?? '',
+        (item.mitreTechniques ?? []).map((t) => `${t.id} ${t.name}`).join(' '),
       ]
         .join(' ')
         .toLowerCase();

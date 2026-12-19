@@ -11,6 +11,7 @@ import {
   LogOut,
   Menu,
   Radio,
+  Radar,
   Search,
   Settings,
   User,
@@ -36,6 +37,7 @@ export interface BreadcrumbItem {
 const NAV_ITEMS: NavItem[] = [
   { to: '/dashboard', label: 'Dashboard', icon: LayoutDashboard },
   { to: '/threatmap', label: 'ThreatMap', icon: Globe },
+  { to: '/regional', label: 'Regional Monitor', icon: Radar },
   { to: '/threats', label: 'Threat Feed', icon: Radio },
   { to: '/footprint', label: 'Footprint', icon: Fingerprint },
   { to: '/academy', label: 'SafeClick Academy', icon: GraduationCap, matchPrefix: true },
@@ -60,7 +62,7 @@ export function AppShell({
 }) {
   const location = useLocation();
   const navigate = useNavigate();
-  const { user, isAuthenticated, logout, authFetch } = useAuth();
+  const { user, isAuthenticated, preferences, logout, authFetch } = useAuth();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [headerQuery, setHeaderQuery] = useState('');
 
@@ -68,6 +70,9 @@ export function AppShell({
   const [notifLoading, setNotifLoading] = useState(false);
   const [notifError, setNotifError] = useState<string | null>(null);
   const [notifThreats, setNotifThreats] = useState<ThreatIncident[]>([]);
+  const [notifSyncFailures, setNotifSyncFailures] = useState<
+    Array<{ provider: string; healthState: string; message: string }>
+  >([]);
   const [notifReports, setNotifReports] = useState<SavedReport[]>([]);
   const notifRef = useRef<HTMLDivElement | null>(null);
 
@@ -98,14 +103,23 @@ export function AppShell({
     setNotifLoading(true);
     setNotifError(null);
     try {
-      const threatsRes = await fetch('/api/threats');
+      const qs = new URLSearchParams();
+      if (preferences.alertFocusCountries && preferences.alertFocusCountries.length > 0) {
+        qs.set('countries', preferences.alertFocusCountries.join(','));
+      }
+      qs.set('includeCritical', String(preferences.alertCriticalAdvisories !== false));
+      qs.set('includeExploited', String(preferences.alertExploitedVulnerabilities !== false));
+      qs.set('includeHighConf', String(preferences.alertHighConfidenceIndicators !== false));
+      qs.set('includeSyncFailures', String(Boolean(preferences.alertSyncFailures)));
+
+      const threatsRes = await fetch(`/api/threats/alerts?${qs.toString()}`);
       if (!threatsRes.ok) throw new Error('Unable to load alerts.');
-      const threatsData = (await threatsRes.json()) as { incidents?: ThreatIncident[] };
-      const highPriority = (threatsData.incidents || [])
-        .filter((i) => i.severity === 'Critical' || i.severity === 'High')
-        .sort((a, b) => (a.severity === 'Critical' ? 0 : 1) - (b.severity === 'Critical' ? 0 : 1))
-        .slice(0, 4);
-      setNotifThreats(highPriority);
+      const threatsData = (await threatsRes.json()) as {
+        alerts?: ThreatIncident[];
+        syncFailures?: Array<{ provider: string; healthState: string; message: string }>;
+      };
+      setNotifThreats((threatsData.alerts || []).slice(0, 4));
+      setNotifSyncFailures((threatsData.syncFailures || []).slice(0, 3));
 
       if (isAuthenticated) {
         const repRes = await authFetch('/api/reports');
@@ -123,7 +137,7 @@ export function AppShell({
     } finally {
       setNotifLoading(false);
     }
-  }, [isAuthenticated, authFetch]);
+  }, [isAuthenticated, authFetch, preferences]);
 
   useEffect(() => {
     if (!notifOpen) return;
@@ -397,6 +411,30 @@ export function AppShell({
                             </div>
                           )}
                         </div>
+
+                        {notifSyncFailures.length > 0 && (
+                          <div className="p-3">
+                            <div className="flex items-center justify-between mb-1.5">
+                              <p className="font-medium text-[#F59E0B]">Source Sync Alerts</p>
+                              <Link
+                                to="/regional"
+                                onClick={() => setNotifOpen(false)}
+                                className="text-[#22D3EE] hover:text-cyan-300"
+                              >
+                                Health
+                              </Link>
+                            </div>
+                            <div className="space-y-1.5">
+                              {notifSyncFailures.map((sf) => (
+                                <div key={sf.provider} className="rounded-lg border border-amber-500/30 bg-amber-950/20 px-2.5 py-2 text-[11px]">
+                                  <span className="font-medium text-[#F8FAFC]">{sf.provider}</span>{' '}
+                                  <span className="text-[#F59E0B] font-mono">({sf.healthState})</span>
+                                  <p className="text-[#94A3B8] line-clamp-2 mt-0.5">{sf.message}</p>
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+                        )}
 
                         <div className="p-3">
                           <div className="flex items-center justify-between mb-2">
