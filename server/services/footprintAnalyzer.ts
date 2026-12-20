@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import dns from 'node:dns/promises';
+import https from 'node:https';
 import net from 'node:net';
 import tls from 'node:tls';
 import type {
@@ -109,43 +110,74 @@ async function inspectTlsCertificate(
   });
 }
 
-async function inspectHttpHeaders(domain: string): Promise<DomainAnalysisResult['headers']> {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 5000);
-  try {
-    const res = await fetch(`https://${domain}/`, {
-      method: 'GET',
-      redirect: 'manual',
-      signal: controller.signal,
-      headers: { 'User-Agent': 'AHMEX-Footprint-Inspector/1.0' },
-    });
-    const present: Record<string, string> = {};
-    const missing: string[] = [];
-
-    for (const h of SECURITY_HEADERS) {
-      const val = res.headers.get(h);
-      if (val) {
-        present[h] = val;
-      } else {
-        missing.push(h);
-      }
-    }
-
-    return {
-      httpsReachable: true,
-      statusCode: res.status,
-      present,
-      missing,
-    };
-  } catch {
+async function inspectHttpHeaders(domain: string, pinnedIp?: string): Promise<DomainAnalysisResult['headers']> {
+  if (!pinnedIp || isPrivateOrReservedIp(pinnedIp)) {
     return {
       httpsReachable: false,
       present: {},
       missing: [...SECURITY_HEADERS],
     };
-  } finally {
-    clearTimeout(timer);
   }
+
+  return new Promise((resolve) => {
+    const req = https.request(
+      {
+        host: pinnedIp,
+        port: 443,
+        path: '/',
+        method: 'HEAD',
+        servername: domain,
+        timeout: 5000,
+        headers: {
+          Host: domain,
+          'User-Agent': 'AHMEX-Footprint-Inspector/1.0',
+          Connection: 'close',
+        },
+      },
+      (res) => {
+        const present: Record<string, string> = {};
+        const missing: string[] = [];
+
+        for (const h of SECURITY_HEADERS) {
+          const val = res.headers[h];
+          if (typeof val === 'string' && val.trim()) {
+            present[h] = val;
+          } else if (Array.isArray(val) && val.length > 0) {
+            present[h] = val.join(', ');
+          } else {
+            missing.push(h);
+          }
+        }
+        res.destroy();
+        resolve({
+          httpsReachable: true,
+          statusCode: res.statusCode,
+          present,
+          missing,
+        });
+      },
+    );
+
+    req.on('timeout', () => {
+      req.destroy();
+      resolve({
+        httpsReachable: false,
+        present: {},
+        missing: [...SECURITY_HEADERS],
+      });
+    });
+
+    req.on('error', () => {
+      req.destroy();
+      resolve({
+        httpsReachable: false,
+        present: {},
+        missing: [...SECURITY_HEADERS],
+      });
+    });
+
+    req.end();
+  });
 }
 
 async function inspectCertificateTransparency(domain: string): Promise<DomainAnalysisResult['subdomains']> {
@@ -165,7 +197,7 @@ async function inspectCertificateTransparency(domain: string): Promise<DomainAna
       if (!row.name_value) continue;
       for (const name of row.name_value.split('\n')) {
         const clean = name.trim().toLowerCase().replace(/^\*\./, '');
-        if (clean.endsWith(domain) && clean !== domain) {
+        if (clean.endsWith(`.${domain}`) && clean !== domain) {
           unique.add(clean);
         }
       }
@@ -580,7 +612,7 @@ export async function analyzeDomainExposure(rawDomain: string): Promise<DomainAn
 
   const [tlsResult, headersResult, ctResult, rdapResult, otxResult, urlhausResult, cacheResult] = await Promise.all([
     inspectTlsCertificate(domain, pinnedIp),
-    inspectHttpHeaders(domain),
+    inspectHttpHeaders(domain, pinnedIp),
     inspectCertificateTransparency(domain),
     inspectRdapRegistration(domain),
     queryOtxIndicator('domain', domain, assessedAt),

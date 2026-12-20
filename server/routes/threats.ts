@@ -17,6 +17,7 @@ import type {
 
 const router = Router();
 const syncLimiter = createRateLimiter({ windowMs: 60_000, maxRequests: 4, keyPrefix: 'threats-sync' });
+const readRefreshLimiter = createRateLimiter({ windowMs: 60_000, maxRequests: 2, keyPrefix: 'threats-refresh' });
 
 function parseFilterQuery(query: Record<string, unknown>): ThreatFilterState {
   const splitList = (val: unknown): string[] =>
@@ -46,6 +47,16 @@ function parseFilterQuery(query: Record<string, unknown>): ThreatFilterState {
 router.get('/', async (req, res) => {
   try {
     const forceRefresh = req.query.refresh === 'true';
+    if (forceRefresh) {
+      let limited = false;
+      readRefreshLimiter(req, res, () => {
+        limited = false;
+      });
+      if (res.headersSent) {
+        limited = true;
+      }
+      if (limited) return;
+    }
     const bundle = await getThreatIntelligenceBundle(forceRefresh);
     const filters = parseFilterQuery(req.query as Record<string, unknown>);
     let filtered = filterThreatIncidents(bundle.incidents, filters);
@@ -63,9 +74,9 @@ router.get('/', async (req, res) => {
       ingestionMeta: bundle.ingestionMeta,
       lastSyncedAt: new Date(bundle.fetchedAtMs).toISOString(),
     });
-  } catch (err) {
+  } catch {
     res.status(500).json({
-      error: err instanceof Error ? err.message : 'Unable to load threat intelligence feeds.',
+      error: 'Unable to load threat intelligence feeds.',
     });
   }
 });
