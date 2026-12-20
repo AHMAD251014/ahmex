@@ -38,12 +38,14 @@ export interface TokenPayload {
   sub: string;
   email: string;
   role: 'analyst' | 'member';
+  jti: string;
   exp: number;
 }
 
-export function signAuthToken(payload: Omit<TokenPayload, 'exp'>, ttlSeconds = 60 * 60 * 24): string {
+export function signAuthToken(payload: Omit<TokenPayload, 'exp' | 'jti'>, ttlSeconds = 60 * 60 * 24): string {
   const fullPayload: TokenPayload = {
     ...payload,
+    jti: crypto.randomUUID(),
     exp: Math.floor(Date.now() / 1000) + ttlSeconds,
   };
   const encoded = Buffer.from(JSON.stringify(fullPayload)).toString('base64url');
@@ -105,6 +107,24 @@ export function extractRequestToken(req: Request): string | null {
   return parseCookieValue(req.headers.cookie, 'ahmex_session');
 }
 
+export function getAllowedOrigins(): Set<string> {
+  const allowed = new Set<string>();
+  const raw = [process.env.ALLOWED_ORIGINS, process.env.APP_URL].filter(Boolean).join(',');
+  for (const part of raw.split(',')) {
+    const trimmed = part.trim();
+    if (!trimmed) continue;
+    try {
+      const parsed = new URL(trimmed);
+      if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+        allowed.add(parsed.origin.toLowerCase());
+      }
+    } catch {
+      // ignore invalid origin entries
+    }
+  }
+  return allowed;
+}
+
 function isSafeCookieMutation(req: Request): boolean {
   const method = req.method.toUpperCase();
   if (method === 'GET' || method === 'HEAD' || method === 'OPTIONS') return true;
@@ -114,7 +134,11 @@ function isSafeCookieMutation(req: Request): boolean {
   const origin = req.headers.origin;
   if (!origin) return true; // Non-browser/same-origin CLI requests without Origin header
   try {
-    const originHost = new URL(origin).host.toLowerCase();
+    const parsedOrigin = new URL(origin);
+    if (getAllowedOrigins().has(parsedOrigin.origin.toLowerCase())) {
+      return true;
+    }
+    const originHost = parsedOrigin.host.toLowerCase();
     const expectedHost = (
       (typeof req.headers['x-forwarded-host'] === 'string' ? req.headers['x-forwarded-host'].split(',')[0].trim() : '') ||
       req.headers.host ||
@@ -160,6 +184,7 @@ export function toPublicUser(user: {
   displayName: string;
   email: string;
   role: 'analyst' | 'member';
+  emailVerified?: boolean;
   organization?: string;
   preferences?: UserProfile['preferences'];
   createdAt: string;
@@ -171,6 +196,7 @@ export function toPublicUser(user: {
     email: user.email,
     role: user.role,
     isDemo,
+    emailVerified: Boolean(user.emailVerified),
     organization: user.organization,
     preferences: {
       showDemoBanner: user.preferences?.showDemoBanner ?? true,

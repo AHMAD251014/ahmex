@@ -6,7 +6,7 @@ import { IncidentDetailDrawer } from '../components/IncidentDetailDrawer.tsx';
 import { CATEGORY_COLOR_MAP, SeverityLabel } from '../components/SeverityText.tsx';
 import { useToast } from '../context/ToastContext.tsx';
 import { getDemoThreatIncidents } from '../data/demoThreats.ts';
-import { isBackendUnavailableError, readApiJson } from '../utils/safeApi.ts';
+import { apiUrl, fetchWithTimeout, isBackendUnavailableError, readApiJson } from '../utils/safeApi.ts';
 import { safeExternalUrl } from '../utils/urlSafety.ts';
 import type { ThreatIncident, ThreatSeverity, ThreatSyncLog } from '../types/ahmex.ts';
 
@@ -44,12 +44,12 @@ export default function ThreatsPage() {
     else setLoading(true);
     setError(null);
     try {
-      const res = await fetch(`/api/threats${refresh ? '?refresh=true' : ''}`);
+      const res = await fetchWithTimeout(apiUrl(`/api/threats${refresh ? '?refresh=true' : ''}`), {}, refresh ? 25_000 : 15_000);
       const data = await readApiJson<{
         incidents?: ThreatIncident[];
         syncLogs?: ThreatSyncLog[];
         error?: string;
-      }>(res, 'Failed to load threat intelligence feed.');
+      }>(res, 'Failed to load threat intelligence feed.', 'threats');
       setIncidents(data.incidents ?? []);
       setSyncLogs(data.syncLogs ?? []);
       setUsingOfflineFallback(false);
@@ -183,8 +183,8 @@ export default function ThreatsPage() {
             className="rounded-xl border border-amber-500/40 bg-amber-950/25 px-4 py-3 text-xs text-amber-100 flex flex-wrap items-center justify-between gap-3"
           >
             <span>
-              Live API backend is unavailable on this host — displaying labeled demonstration records. Run{' '}
-              <span className="font-mono">npm start</span> for live public feeds.
+              Live threat intelligence backend is currently unreachable — displaying labeled demonstration records.
+              Retry once service connectivity is restored.
             </span>
             <button
               type="button"

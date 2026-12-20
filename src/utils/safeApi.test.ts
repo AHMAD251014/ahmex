@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { ApiError, isBackendUnavailableError, parseApiResponse, readApiJson, tryReadApiJson } from './safeApi.ts';
+import { ApiError, apiUrl, isBackendUnavailableError, parseApiResponse, readApiJson, tryReadApiJson } from './safeApi.ts';
 
 test('parseApiResponse parses valid JSON success payloads', async () => {
   const res = new Response(JSON.stringify({ incidents: [{ id: '1' }], total: 1 }), {
@@ -15,19 +15,38 @@ test('parseApiResponse parses valid JSON success payloads', async () => {
   }
 });
 
-test('parseApiResponse handles static-host plain-text 404 without SyntaxError', async () => {
-  const res = new Response('The page could not be found\n\nNOT_FOUND', {
+test('parseApiResponse handles static-host plain-text 404 cleanly per service context without npm start instructions', async () => {
+  const resThreats = new Response('The page could not be found\n\nNOT_FOUND', {
     status: 404,
     headers: { 'content-type': 'text/plain; charset=utf-8' },
   });
-  const parsed = await parseApiResponse(res, 'Failed to load threats.');
-  assert.equal(parsed.ok, false);
-  if (!parsed.ok) {
-    assert.equal(parsed.status, 404);
-    assert.equal(parsed.isNonJson, true);
-    assert.match(parsed.error, /unavailable on this deployment/i);
-    assert.doesNotMatch(parsed.error, /Unexpected token/i);
+  const parsedThreats = await parseApiResponse(resThreats, 'Failed to load threats.', 'threats');
+  assert.equal(parsedThreats.ok, false);
+  if (!parsedThreats.ok) {
+    assert.equal(parsedThreats.status, 404);
+    assert.equal(parsedThreats.isNonJson, true);
+    assert.match(parsedThreats.error, /threat intelligence service is unavailable/i);
+    assert.doesNotMatch(parsedThreats.error, /npm start/i);
+    assert.doesNotMatch(parsedThreats.error, /Unexpected token/i);
   }
+
+  const resAuth = new Response('The page could not be found\n\nNOT_FOUND', {
+    status: 404,
+    headers: { 'content-type': 'text/plain; charset=utf-8' },
+  });
+  const parsedAuth = await parseApiResponse(resAuth, 'Registration failed.', 'auth');
+  assert.equal(parsedAuth.ok, false);
+  if (!parsedAuth.ok) {
+    assert.match(parsedAuth.error, /account service is temporarily unavailable/i);
+    assert.doesNotMatch(parsedAuth.error, /threat feed/i);
+    assert.doesNotMatch(parsedAuth.error, /npm start/i);
+  }
+});
+
+test('apiUrl preserves relative API paths when VITE_API_BASE_URL is unset', () => {
+  assert.equal(apiUrl('/api/health'), '/api/health');
+  assert.equal(apiUrl('api/auth/login'), '/api/auth/login');
+  assert.equal(apiUrl('https://example.com/api/health'), 'https://example.com/api/health');
 });
 
 test('parseApiResponse handles HTML 502 gateway errors cleanly', async () => {

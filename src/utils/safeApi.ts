@@ -29,6 +29,55 @@ export interface SafeApiSuccess<T> {
 
 export type SafeApiResult<T> = SafeApiSuccess<T> | SafeApiFailure;
 
+export type ApiServiceContext = 'auth' | 'threats' | 'general';
+
+function getApiBaseUrl(): string {
+  try {
+    const envObj = (import.meta as { env?: Record<string, string | undefined> }).env;
+    const raw = envObj?.VITE_API_BASE_URL?.trim();
+    if (!raw) return '';
+    return raw.replace(/\/+$/, '');
+  } catch {
+    return '';
+  }
+}
+
+/**
+ * Resolves an API path against optional VITE_API_BASE_URL (for split frontend/backend hosting).
+ * Defaults to same-origin relative path when served together from the Node.js server.
+ */
+export function apiUrl(path: string): string {
+  if (/^https?:\/\//i.test(path)) return path;
+  const normalized = path.startsWith('/') ? path : `/${path}`;
+  const base = getApiBaseUrl();
+  return base ? `${base}${normalized}` : normalized;
+}
+
+export function getApiCredentialsMode(): RequestCredentials {
+  return getApiBaseUrl() ? 'include' : 'same-origin';
+}
+
+export async function fetchWithTimeout(
+  input: RequestInfo | URL,
+  init: RequestInit = {},
+  timeoutMs = 15_000,
+): Promise<Response> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  if (init.signal) {
+    if (init.signal.aborted) {
+      controller.abort();
+    } else {
+      init.signal.addEventListener('abort', () => controller.abort(), { once: true });
+    }
+  }
+  try {
+    return await fetch(input, { ...init, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 function isLikelyHtml(text: string): boolean {
   const trimmed = text.trimStart().toLowerCase();
   return trimmed.startsWith('<!doctype html') || trimmed.startsWith('<html');
@@ -45,6 +94,14 @@ function isStaticHostNotFound(status: number, text: string): boolean {
   );
 }
 
+function inferServiceContext(res: Response, explicit?: ApiServiceContext): ApiServiceContext {
+  if (explicit) return explicit;
+  const url = (res.url || '').toLowerCase();
+  if (url.includes('/api/auth/') || url.includes('/api/profile')) return 'auth';
+  if (url.includes('/api/threats')) return 'threats';
+  return 'general';
+}
+
 function extractRetryAfter(res: Response): string {
   const header = res.headers.get('retry-after');
   if (!header) return '';
@@ -55,20 +112,32 @@ function extractRetryAfter(res: Response): string {
   return '';
 }
 
-function friendlyNonJsonMessage(res: Response, bodyText: string): string {
+function friendlyNonJsonMessage(res: Response, bodyText: string, context: ApiServiceContext): string {
   if (res.status === 429) {
     return `Too many requests right now.${extractRetryAfter(res) || ' Please wait a moment and try again.'}`;
   }
+  if (res.status === 401) {
+    return 'Authentication is required. Please sign in to continue.';
+  }
   if (isStaticHostNotFound(res.status, bodyText)) {
-    return 'Live API endpoint is unavailable on this deployment. Run the Node.js server (npm start) to enable live threat feeds.';
+    if (context === 'auth') {
+      return 'Account service is temporarily unavailable on this deployment. Please try again later.';
+    }
+    if (context === 'threats') {
+      return 'Live threat intelligence service is unavailable on this deployment.';
+    }
+    return 'The backend API service is unavailable on this deployment. Please try again later.';
   }
   if (res.status >= 500) {
-    return `The intelligence backend returned an error (HTTP ${res.status}). Please try again shortly.`;
+    if (context === 'auth') {
+      return `Account service encountered a temporary error (HTTP ${res.status}). Please try again shortly.`;
+    }
+    return `The backend service returned an error (HTTP ${res.status}). Please try again shortly.`;
   }
   if (res.status === 404) {
     return 'The requested API endpoint was not found on this host.';
   }
-  return 'Received an unexpected non-JSON response from the server. The backend API may not be running on this host.';
+  return 'Received an unexpected non-JSON response from the server. The backend service may be temporarily unavailable.';
 }
 
 /**
@@ -78,7 +147,9 @@ function friendlyNonJsonMessage(res: Response, bodyText: string): string {
 export async function parseApiResponse<T>(
   res: Response,
   fallbackError = 'Request failed.',
+  serviceContext?: ApiServiceContext,
 ): Promise<SafeApiResult<T>> {
+  const context = inferServiceContext(res, serviceContext);
   let rawText = '';
   try {
     rawText = await res.text();
@@ -119,7 +190,7 @@ export async function parseApiResponse<T>(
       ok: false,
       status: res.status,
       isNonJson: true,
-      error: friendlyNonJsonMessage(res, trimmed),
+      error: friendlyNonJsonMessage(res, trimmed, context),
     };
   }
 
@@ -131,7 +202,7 @@ export async function parseApiResponse<T>(
       ok: false,
       status: res.status,
       isNonJson: true,
-      error: friendlyNonJsonMessage(res, trimmed),
+      error: friendlyNonJsonMessage(res, trimmed, context),
     };
   }
 
@@ -160,8 +231,12 @@ export async function parseApiResponse<T>(
 /**
  * Convenience helper that parses JSON safely and throws a clean ApiError on failure.
  */
-export async function readApiJson<T>(res: Response, fallbackError = 'Request failed.'): Promise<T> {
-  const result = await parseApiResponse<T>(res, fallbackError);
+export async function readApiJson<T>(
+  res: Response,
+  fallbackError = 'Request failed.',
+  serviceContext?: ApiServiceContext,
+): Promise<T> {
+  const result = await parseApiResponse<T>(res, fallbackError, serviceContext);
   if (!result.ok) {
     throw new ApiError(result.error, {
       status: result.status,

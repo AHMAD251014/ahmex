@@ -21,6 +21,9 @@ export interface StoredUser {
   organization?: string;
   preferences?: UserPreferences;
   createdAt: string;
+  emailVerified?: boolean;
+  emailVerificationTokenHash?: string;
+  emailVerificationExpiresAt?: string;
   resetCodeHash?: string;
   resetCodeExpiresAt?: string;
 }

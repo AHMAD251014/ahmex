@@ -1573,6 +1573,59 @@ export async function getThreatIntelligenceBundle(forceRefresh = false): Promise
   return activeSyncPromise;
 }
 
+export function getCachedHealthSnapshot(): {
+  threatFeedStatus: 'BACKEND ONLINE' | 'PARTIALLY AVAILABLE' | 'EXTERNAL PROVIDER UNAVAILABLE' | 'NOT CONFIGURED';
+  totalProviders: number;
+  liveProviders: number;
+  offlineProviders: number;
+  notConfiguredProviders: number;
+  cachedLiveRecords: number;
+  lastPipelineRunAt: string | null;
+} {
+  const snapshot = cache ?? loadPersistedFallback();
+  if (!snapshot || snapshot.syncLogs.length === 0) {
+    return {
+      threatFeedStatus: 'EXTERNAL PROVIDER UNAVAILABLE',
+      totalProviders: 0,
+      liveProviders: 0,
+      offlineProviders: 0,
+      notConfiguredProviders: 0,
+      cachedLiveRecords: 0,
+      lastPipelineRunAt: null,
+    };
+  }
+  const nowMs = Date.now();
+  let liveProviders = 0;
+  let offlineProviders = 0;
+  let notConfiguredProviders = 0;
+  for (const log of snapshot.syncLogs) {
+    const state = computeSourceHealthState(log, nowMs);
+    if (state === 'LIVE' || state === 'RECENT' || state === 'NO MATCH') {
+      liveProviders += 1;
+    } else if (state === 'NOT CONFIGURED') {
+      notConfiguredProviders += 1;
+    } else {
+      offlineProviders += 1;
+    }
+  }
+  const cachedLiveRecords = snapshot.incidents.filter((i) => i.dataMode === 'live').length;
+  const threatFeedStatus =
+    liveProviders === 0
+      ? 'EXTERNAL PROVIDER UNAVAILABLE'
+      : offlineProviders > 0 || notConfiguredProviders > 0
+        ? 'PARTIALLY AVAILABLE'
+        : 'BACKEND ONLINE';
+  return {
+    threatFeedStatus,
+    totalProviders: snapshot.syncLogs.length,
+    liveProviders,
+    offlineProviders,
+    notConfiguredProviders,
+    cachedLiveRecords,
+    lastPipelineRunAt: snapshot.ingestionMeta.lastPipelineRunAt ?? null,
+  };
+}
+
 export function startThreatSyncScheduler(): void {
   if (schedulerStarted) return;
   schedulerStarted = true;

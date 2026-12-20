@@ -7,7 +7,7 @@ import { SeverityLabel } from '../components/SeverityText.tsx';
 import { useAuth } from '../context/AuthContext.tsx';
 import { ACADEMY_COURSES } from '../data/academyData.ts';
 import { getDemoThreatIncidents } from '../data/demoThreats.ts';
-import { isBackendUnavailableError, readApiJson, tryReadApiJson } from '../utils/safeApi.ts';
+import { apiUrl, fetchWithTimeout, isBackendUnavailableError, readApiJson, tryReadApiJson } from '../utils/safeApi.ts';
 import { computeThreatStatistics } from '../utils/threatFilter.ts';
 import type { AcademyProgressState, ThreatIncident, ThreatStatistics } from '../types/ahmex.ts';
 
@@ -21,7 +21,7 @@ interface AssessmentSummary {
 }
 
 export default function DashboardPage() {
-  const { isAuthenticated, authFetch } = useAuth();
+  const { isAuthenticated, isDemo, authFetch } = useAuth();
   const [incidents, setIncidents] = useState<ThreatIncident[]>([]);
   const [stats, setStats] = useState<ThreatStatistics | null>(null);
   const [assessments, setAssessments] = useState<AssessmentSummary[]>([]);
@@ -34,16 +34,16 @@ export default function DashboardPage() {
     setLoading(true);
     setError(null);
     try {
-      const threatsRes = await fetch('/api/threats');
+      const threatsRes = await fetchWithTimeout(apiUrl('/api/threats'));
       const data = await readApiJson<{
         incidents?: ThreatIncident[];
         statistics?: ThreatStatistics;
-      }>(threatsRes, 'Unable to load threat intelligence overview.');
+      }>(threatsRes, 'Unable to load threat intelligence overview.', 'threats');
       setIncidents((data.incidents ?? []).slice(0, 5));
       setStats(data.statistics ?? null);
       setUsingOfflineFallback(false);
 
-      if (isAuthenticated) {
+      if (isAuthenticated && !isDemo) {
         const [repRes, progRes] = await Promise.all([
           authFetch('/api/reports'),
           authFetch('/api/academy/progress'),
@@ -73,7 +73,7 @@ export default function DashboardPage() {
     } finally {
       setLoading(false);
     }
-  }, [isAuthenticated, authFetch]);
+  }, [isAuthenticated, isDemo, authFetch]);
 
   useEffect(() => {
     void loadDashboard();
@@ -94,8 +94,8 @@ export default function DashboardPage() {
             className="rounded-xl border border-amber-500/40 bg-amber-950/25 px-4 py-3 text-xs text-amber-100 flex flex-wrap items-center justify-between gap-3"
           >
             <span>
-              Live API backend is unavailable on this host — displaying labeled demonstration overview metrics. Run{' '}
-              <span className="font-mono">npm start</span> for live feeds.
+              Live intelligence backend is currently unreachable — displaying labeled demonstration overview metrics.
+              Retry once service connectivity is restored.
             </span>
             <button
               type="button"

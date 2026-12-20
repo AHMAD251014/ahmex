@@ -18,9 +18,17 @@ import {
   type AuthenticatedRequest,
 } from '../middleware/auth.ts';
 import { createRateLimiter } from '../middleware/rateLimit.ts';
+import {
+  generateOneTimeToken,
+  isSmtpConfigured,
+  sendPasswordResetEmail,
+  sendVerificationEmail,
+  verifyHashedToken,
+} from '../services/emailService.ts';
 
 const router = Router();
 const authLimiter = createRateLimiter({ windowMs: 60_000, maxRequests: 20, keyPrefix: 'auth' });
+const emailActionLimiter = createRateLimiter({ windowMs: 60_000, maxRequests: 5, keyPrefix: 'email-action' });
 
 const RegisterSchema = z.object({
   displayName: z.string().trim().min(2, 'Display name must be at least 2 characters.').max(80),
@@ -38,11 +46,21 @@ const ResetRequestSchema = z.object({
   email: z.string().trim().email('Enter a valid email address.'),
 });
 
-const ResetConfirmSchema = z.object({
-  email: z.string().trim().email(),
-  code: z.string().trim().min(6).max(16),
-  newPassword: z.string().min(8).max(128),
+const VerifyEmailSchema = z.object({
+  email: z.string().trim().email('Enter a valid email address.'),
+  token: z.string().trim().min(16, 'Invalid verification token.').max(128),
 });
+
+const ResetConfirmSchema = z
+  .object({
+    email: z.string().trim().email('Enter a valid email address.'),
+    code: z.string().trim().min(6).max(128).optional(),
+    token: z.string().trim().min(6).max(128).optional(),
+    newPassword: z.string().min(8, 'New password must be at least 8 characters.').max(128),
+  })
+  .refine((data) => Boolean(data.token || data.code), {
+    message: 'Reset token is required.',
+  });
 
 const ProfilePatchSchema = z.object({
   displayName: z.string().trim().min(2).max(80).optional(),
@@ -66,7 +84,7 @@ const ChangePasswordSchema = z.object({
   newPassword: z.string().min(8, 'New password must be at least 8 characters.').max(128),
 });
 
-router.post('/register', authLimiter, (req, res) => {
+router.post('/register', authLimiter, async (req, res) => {
   const parsed = RegisterSchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Invalid registration data.' });
@@ -80,6 +98,9 @@ router.post('/register', authLimiter, (req, res) => {
     return;
   }
 
+  const smtpConfigured = isSmtpConfigured();
+  const verificationToken = smtpConfigured ? generateOneTimeToken(60 * 24) : null;
+
   const newUser = {
     id: crypto.randomUUID(),
     displayName: parsed.data.displayName,
@@ -88,16 +109,35 @@ router.post('/register', authLimiter, (req, res) => {
     role: 'member' as const,
     organization: parsed.data.organization || undefined,
     createdAt: new Date().toISOString(),
+    emailVerified: false,
+    ...(verificationToken
+      ? {
+          emailVerificationTokenHash: verificationToken.tokenHash,
+          emailVerificationExpiresAt: verificationToken.expiresAt,
+        }
+      : {}),
   };
 
   db.users.push(newUser);
   saveDb(db);
+
+  let emailVerificationSent = false;
+  if (smtpConfigured && verificationToken) {
+    const mailRes = await sendVerificationEmail({
+      to: newUser.email,
+      displayName: newUser.displayName,
+      rawToken: verificationToken.rawToken,
+    });
+    emailVerificationSent = mailRes.delivered;
+  }
 
   const token = signAuthToken({ sub: newUser.id, email: newUser.email, role: newUser.role });
   setSessionCookie(req, res, token);
   res.status(201).json({
     token,
     user: toPublicUser(newUser),
+    emailDeliveryConfigured: smtpConfigured,
+    emailVerificationSent,
   });
 });
 
@@ -151,48 +191,181 @@ router.post('/demo-workspace', authLimiter, (req, res) => {
   });
 });
 
-router.post('/reset-password/request', authLimiter, (req, res) => {
+router.post('/verify-email', authLimiter, (req, res) => {
+  const parsed = VerifyEmailSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Invalid verification request.' });
+    return;
+  }
+  const db = loadDb();
+  const user = db.users.find((u) => u.email.toLowerCase() === parsed.data.email.toLowerCase());
+  if (!user || isDemoAccount(user)) {
+    res.status(400).json({ error: 'Invalid or expired verification link.' });
+    return;
+  }
+  if (user.emailVerified) {
+    res.json({ ok: true, alreadyVerified: true, message: 'Email address is already verified.' });
+    return;
+  }
+  if (!user.emailVerificationTokenHash || !user.emailVerificationExpiresAt) {
+    res.status(400).json({ error: 'Invalid or expired verification link.' });
+    return;
+  }
+  if (Date.parse(user.emailVerificationExpiresAt) < Date.now()) {
+    delete user.emailVerificationTokenHash;
+    delete user.emailVerificationExpiresAt;
+    saveDb(db);
+    res.status(400).json({ error: 'Verification link has expired. Request a new email from your profile.' });
+    return;
+  }
+  if (!verifyHashedToken(parsed.data.token, user.emailVerificationTokenHash)) {
+    res.status(400).json({ error: 'Invalid verification token.' });
+    return;
+  }
+  user.emailVerified = true;
+  delete user.emailVerificationTokenHash;
+  delete user.emailVerificationExpiresAt;
+  saveDb(db);
+  res.json({ ok: true, message: 'Your email address has been verified.' });
+});
+
+router.post('/verify-email/resend', emailActionLimiter, requireAuth, requireNonDemo, async (req: AuthenticatedRequest, res) => {
+  const db = loadDb();
+  const user = db.users.find((u) => u.id === req.user!.id);
+  if (!user) {
+    res.status(404).json({ error: 'Account not found.' });
+    return;
+  }
+  if (user.emailVerified) {
+    res.json({ ok: true, alreadyVerified: true, emailDeliveryConfigured: isSmtpConfigured(), message: 'Email is already verified.' });
+    return;
+  }
+  if (!isSmtpConfigured()) {
+    res.status(503).json({
+      ok: false,
+      emailDeliveryConfigured: false,
+      error: 'Email verification delivery requires Brevo SMTP configuration on the backend server.',
+    });
+    return;
+  }
+  const verificationToken = generateOneTimeToken(60 * 24);
+  user.emailVerificationTokenHash = verificationToken.tokenHash;
+  user.emailVerificationExpiresAt = verificationToken.expiresAt;
+  saveDb(db);
+
+  const mailRes = await sendVerificationEmail({
+    to: user.email,
+    displayName: user.displayName,
+    rawToken: verificationToken.rawToken,
+  });
+  if (!mailRes.delivered) {
+    delete user.emailVerificationTokenHash;
+    delete user.emailVerificationExpiresAt;
+    saveDb(db);
+    res.status(503).json({
+      ok: false,
+      emailDeliveryConfigured: true,
+      error: 'Unable to send verification email right now. Please try again later.',
+    });
+    return;
+  }
+  res.json({
+    ok: true,
+    emailDeliveryConfigured: true,
+    emailVerificationSent: true,
+    message: 'Verification email accepted by mail provider. Please check your inbox and spam folder.',
+  });
+});
+
+router.post('/reset-password/request', emailActionLimiter, async (req, res) => {
   const parsed = ResetRequestSchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Invalid email.' });
     return;
   }
-  // Security fix: Never expose verification codes in HTTP responses.
-  // Production email delivery requires an external SMTP provider secret.
+  if (!isSmtpConfigured()) {
+    res.json({
+      ok: true,
+      message:
+        'Password reset emails require Brevo SMTP configuration on the backend server, which is not configured in this environment. Signed-in users can update their password inside Settings.',
+      emailDeliveryConfigured: false,
+    });
+    return;
+  }
+
+  const normalizedEmail = parsed.data.email.toLowerCase();
+  const neutralMessage =
+    'If an account matches that email address, a password reset link has been submitted to our mail provider. The link expires in 15 minutes.';
+
+  const db = loadDb();
+  const user = db.users.find((u) => u.email.toLowerCase() === normalizedEmail);
+  if (!user || isDemoAccount(user)) {
+    res.json({
+      ok: true,
+      message: neutralMessage,
+      emailDeliveryConfigured: true,
+    });
+    return;
+  }
+
+  const resetToken = generateOneTimeToken(15);
+  user.resetCodeHash = resetToken.tokenHash;
+  user.resetCodeExpiresAt = resetToken.expiresAt;
+  saveDb(db);
+
+  const mailRes = await sendPasswordResetEmail({
+    to: user.email,
+    displayName: user.displayName,
+    rawToken: resetToken.rawToken,
+  });
+
+  if (!mailRes.delivered) {
+    delete user.resetCodeHash;
+    delete user.resetCodeExpiresAt;
+    saveDb(db);
+    res.status(503).json({
+      error: 'Unable to send password reset email right now. Please try again later.',
+      emailDeliveryConfigured: true,
+    });
+    return;
+  }
+
   res.json({
-    message:
-      'Password reset emails require an SMTP mail provider, which is not configured in this environment. If you are signed in, update your password inside Settings.',
-    emailDeliveryConfigured: false,
+    ok: true,
+    message: neutralMessage,
+    emailDeliveryConfigured: true,
   });
 });
 
 router.post('/reset-password/confirm', authLimiter, (req, res) => {
   const parsed = ResetConfirmSchema.safeParse(req.body);
   if (!parsed.success) {
-    res.status(400).json({ error: 'Invalid password reset submission.' });
+    res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Invalid password reset submission.' });
     return;
   }
+  const candidateToken = (parsed.data.token || parsed.data.code || '').trim();
   const db = loadDb();
   const user = db.users.find((u) => u.email.toLowerCase() === parsed.data.email.toLowerCase());
-  if (!user || !user.resetCodeHash || !user.resetCodeExpiresAt) {
-    res.status(400).json({ error: 'Invalid or expired reset code.' });
+  if (!user || isDemoAccount(user) || !user.resetCodeHash || !user.resetCodeExpiresAt) {
+    res.status(400).json({ error: 'Invalid or expired reset link.' });
     return;
   }
   if (Date.parse(user.resetCodeExpiresAt) < Date.now()) {
-    res.status(400).json({ error: 'Reset code has expired.' });
+    delete user.resetCodeHash;
+    delete user.resetCodeExpiresAt;
+    saveDb(db);
+    res.status(400).json({ error: 'Reset link has expired. Please request a new one.' });
     return;
   }
-  const candidateHash = crypto.createHash('sha256').update(parsed.data.code.toUpperCase()).digest();
-  const storedHash = Buffer.from(user.resetCodeHash, 'hex');
-  if (candidateHash.length !== storedHash.length || !crypto.timingSafeEqual(candidateHash, storedHash)) {
-    res.status(400).json({ error: 'Invalid reset verification code.' });
+  if (!verifyHashedToken(candidateToken, user.resetCodeHash)) {
+    res.status(400).json({ error: 'Invalid reset token.' });
     return;
   }
   user.passwordHash = hashPassword(parsed.data.newPassword);
   delete user.resetCodeHash;
   delete user.resetCodeExpiresAt;
   saveDb(db);
-  res.json({ message: 'Password updated successfully. You can now sign in with your new password.' });
+  res.json({ ok: true, message: 'Password updated successfully. You can now sign in with your new password.' });
 });
 
 router.get('/session', attachOptionalUser, (req: AuthenticatedRequest, res) => {

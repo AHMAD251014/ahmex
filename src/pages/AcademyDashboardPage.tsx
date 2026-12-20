@@ -4,7 +4,7 @@ import { Award, BookOpen, CheckCircle2, History, MailWarning, ShieldQuestion, Sp
 import { AppShell } from '../components/AppShell.tsx';
 import { useAuth } from '../context/AuthContext.tsx';
 import { ACADEMY_COURSES, PHISHING_SCENARIOS } from '../data/academyData.ts';
-import { parseApiResponse, readApiJson } from '../utils/safeApi.ts';
+import { apiUrl, fetchWithTimeout, parseApiResponse, readApiJson } from '../utils/safeApi.ts';
 import type { AcademyProgressState, ScamAnalysisResult } from '../types/ahmex.ts';
 
 export default function AcademyDashboardPage() {
@@ -58,11 +58,15 @@ export default function AcademyDashboardPage() {
     }
     setAnalyzing(true);
     try {
-      const res = await fetch('/api/academy/analyze-scam', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ message: scamText, useAiEnrichment: aiEnabled && useAi }),
-      });
+      const res = await fetchWithTimeout(
+        apiUrl('/api/academy/analyze-scam'),
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ message: scamText, useAiEnrichment: aiEnabled && useAi }),
+        },
+        25_000,
+      );
       const parsed = await parseApiResponse<{ analysis?: ScamAnalysisResult; error?: string }>(
         res,
         'Could not analyze message.',
@@ -92,11 +96,15 @@ export default function AcademyDashboardPage() {
     }
     setTutorLoading(true);
     try {
-      const res = await fetch('/api/ai/ask-academy', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ question: tutorQuestion }),
-      });
+      const res = await fetchWithTimeout(
+        apiUrl('/api/ai/ask-academy'),
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ question: tutorQuestion }),
+        },
+        25_000,
+      );
       const parsed = await parseApiResponse<{ answer?: string; error?: string }>(
         res,
         'Unable to answer right now.',

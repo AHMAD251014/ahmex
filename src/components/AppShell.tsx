@@ -19,7 +19,7 @@ import {
 } from 'lucide-react';
 import { AhmexLogo } from './AhmexLogo.tsx';
 import { useAuth } from '../context/AuthContext.tsx';
-import { readApiJson, tryReadApiJson } from '../utils/safeApi.ts';
+import { apiUrl, fetchWithTimeout, readApiJson, tryReadApiJson } from '../utils/safeApi.ts';
 import type { SavedReport, ThreatIncident } from '../types/ahmex.ts';
 import { SeverityLabel } from './SeverityText.tsx';
 
@@ -113,11 +113,11 @@ export function AppShell({
       qs.set('includeHighConf', String(preferences.alertHighConfidenceIndicators !== false));
       qs.set('includeSyncFailures', String(Boolean(preferences.alertSyncFailures)));
 
-      const threatsRes = await fetch(`/api/threats/alerts?${qs.toString()}`);
+      const threatsRes = await fetchWithTimeout(apiUrl(`/api/threats/alerts?${qs.toString()}`), {}, 10_000);
       const threatsData = await readApiJson<{
         alerts?: ThreatIncident[];
         syncFailures?: Array<{ provider: string; healthState: string; message: string }>;
-      }>(threatsRes, 'Unable to load alerts.');
+      }>(threatsRes, 'Unable to load alerts.', 'threats');
       setNotifThreats((threatsData.alerts || []).slice(0, 4));
       setNotifSyncFailures((threatsData.syncFailures || []).slice(0, 3));
 

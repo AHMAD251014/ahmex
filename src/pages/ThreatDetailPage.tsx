@@ -5,7 +5,7 @@ import { AppShell } from '../components/AppShell.tsx';
 import { CATEGORY_COLOR_MAP, SeverityLabel } from '../components/SeverityText.tsx';
 import { useAuth } from '../context/AuthContext.tsx';
 import { safeExternalUrl } from '../utils/urlSafety.ts';
-import { parseApiResponse } from '../utils/safeApi.ts';
+import { apiUrl, fetchWithTimeout, parseApiResponse } from '../utils/safeApi.ts';
 import { LOCATION_CATEGORY_META } from '../utils/regionalIntel.ts';
 import type { ThreatIncident } from '../types/ahmex.ts';
 
@@ -35,7 +35,7 @@ export default function ThreatDetailPage() {
     setError(null);
     setAiOutput(null);
     try {
-      const res = await fetch(`/api/threats/${encodeURIComponent(id)}`);
+      const res = await fetchWithTimeout(apiUrl(`/api/threats/${encodeURIComponent(id)}`), {}, 15_000);
       const parsed = await parseApiResponse<{ incident?: ThreatIncident; error?: string }>(
         res,
         res.status === 404 ? 'Threat intelligence record not found.' : 'Unable to load threat record.',
@@ -62,21 +62,25 @@ export default function ThreatDetailPage() {
     if (!incident || !aiEnabled) return;
     setAiLoading(true);
     try {
-      const res = await fetch('/api/ai/explain-threat', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          title: incident.title,
-          category: incident.category,
-          severity: incident.severity,
-          sourceName: incident.sourceName,
-          sourceUrl: incident.sourceUrl,
-          verificationStatus: incident.verificationStatus,
-          recordType: incident.recordType,
-          description: incident.description,
-          potentialImpact: incident.potentialImpact,
-        }),
-      });
+      const res = await fetchWithTimeout(
+        apiUrl('/api/ai/explain-threat'),
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            title: incident.title,
+            category: incident.category,
+            severity: incident.severity,
+            sourceName: incident.sourceName,
+            sourceUrl: incident.sourceUrl,
+            verificationStatus: incident.verificationStatus,
+            recordType: incident.recordType,
+            description: incident.description,
+            potentialImpact: incident.potentialImpact,
+          }),
+        },
+        25_000,
+      );
       const parsed = await parseApiResponse<{
         explanation?: string;
         aiAvailable?: boolean;

@@ -2,7 +2,7 @@ import { BrowserRouter, Route, Routes } from 'react-router-dom';
 import { AuthProvider } from './context/AuthContext.tsx';
 import { ToastProvider } from './context/ToastContext.tsx';
 import LandingPage from './pages/LandingPage.tsx';
-import { LoginPage, RegisterPage } from './pages/AuthPages.tsx';
+import { LoginPage, RegisterPage, ResetPasswordPage, VerifyEmailPage } from './pages/AuthPages.tsx';
 import DashboardPage from './pages/DashboardPage.tsx';
 import ThreatMapPage from './pages/ThreatMapPage.tsx';
 import RegionalMonitorPage from './pages/RegionalMonitorPage.tsx';
@@ -27,6 +27,8 @@ export default function App() {
             <Route path="/" element={<LandingPage />} />
             <Route path="/login" element={<LoginPage />} />
             <Route path="/register" element={<RegisterPage />} />
+            <Route path="/verify-email" element={<VerifyEmailPage />} />
+            <Route path="/reset-password" element={<ResetPasswordPage />} />
             <Route path="/dashboard" element={<DashboardPage />} />
             <Route path="/threatmap" element={<ThreatMapPage />} />
             <Route path="/regional" element={<RegionalMonitorPage />} />

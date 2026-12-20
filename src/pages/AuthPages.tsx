@@ -1,10 +1,10 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
-import { AlertCircle, ArrowLeft, KeyRound } from 'lucide-react';
+import { AlertCircle, ArrowLeft, CheckCircle2, KeyRound, MailCheck } from 'lucide-react';
 import { AhmexLogo } from '../components/AhmexLogo.tsx';
 import { useAuth } from '../context/AuthContext.tsx';
 import { useToast } from '../context/ToastContext.tsx';
-import { parseApiResponse } from '../utils/safeApi.ts';
+import { apiUrl, fetchWithTimeout, getApiCredentialsMode, parseApiResponse } from '../utils/safeApi.ts';
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -37,7 +37,7 @@ export function LoginPage() {
   const [resetMode, setResetMode] = useState(false);
   const [resetEmail, setResetEmail] = useState('');
   const [resetLoading, setResetLoading] = useState(false);
-  const [resetNotice, setResetNotice] = useState<string | null>(null);
+  const [resetNotice, setResetNotice] = useState<{ text: string; configured: boolean } | null>(null);
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -104,21 +104,27 @@ export function LoginPage() {
     submittingRef.current = true;
     setResetLoading(true);
     try {
-      const res = await fetch('/api/auth/reset-password/request', {
+      const res = await fetchWithTimeout(apiUrl('/api/auth/reset-password/request'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'AHMEX' },
-        credentials: 'same-origin',
+        credentials: getApiCredentialsMode(),
         body: JSON.stringify({ email: trimmedEmail }),
       });
-      const parsed = await parseApiResponse<{ message?: string; error?: string }>(res, 'Unable to request reset.');
+      const parsed = await parseApiResponse<{ message?: string; emailDeliveryConfigured?: boolean; error?: string }>(
+        res,
+        'Unable to request reset.',
+        'auth',
+      );
       if (!parsed.ok) {
         setError(parsed.error);
         return;
       }
-      setResetNotice(
-        parsed.data.message ||
-          'If an account exists for that email, a reset request was logged. Automated email delivery requires SMTP configuration.',
-      );
+      setResetNotice({
+        text:
+          parsed.data.message ||
+          'If an account exists for that email, a reset request was processed.',
+        configured: Boolean(parsed.data.emailDeliveryConfigured),
+      });
     } catch {
       setError('Network error submitting password reset request.');
     } finally {
@@ -227,13 +233,18 @@ export function LoginPage() {
                 <h1 className="font-display text-lg font-bold">Reset Password</h1>
               </div>
               <p className="text-xs text-[#94A3B8]">
-                Note: Outbound email delivery (SMTP) is not configured in this environment. Signed-in users can change
-                their password directly in Account Settings.
+                Enter your account email. If SMTP delivery is configured on the server, we will send a single-use reset link valid for 15 minutes.
               </p>
               {error && <p className="text-xs text-[#EF4444]">{error}</p>}
               {resetNotice && (
-                <div className="rounded-lg border border-amber-500/30 bg-amber-950/20 p-3 text-xs text-amber-200">
-                  {resetNotice}
+                <div
+                  className={
+                    resetNotice.configured
+                      ? 'rounded-lg border border-cyan-500/30 bg-cyan-950/20 p-3 text-xs text-cyan-100'
+                      : 'rounded-lg border border-amber-500/30 bg-amber-950/20 p-3 text-xs text-amber-200'
+                  }
+                >
+                  {resetNotice.text}
                 </div>
               )}
 
@@ -327,7 +338,12 @@ export function RegisterPage() {
         setError(res.error || 'Could not register account.');
         return;
       }
-      showToast('Account created and signed in.', 'success');
+      showToast(
+        res.emailVerificationSent
+          ? 'Account created. Check your email inbox to verify your address.'
+          : 'Account created and signed in.',
+        'success',
+      );
       navigate(nextPath);
     } finally {
       submittingRef.current = false;
@@ -447,6 +463,270 @@ export function RegisterPage() {
               Sign in
             </Link>
           </p>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export function VerifyEmailPage() {
+  const location = useLocation();
+  const params = new URLSearchParams(location.search);
+  const initialEmail = params.get('email') || '';
+  const initialToken = params.get('token') || '';
+
+  const [status, setStatus] = useState<'verifying' | 'success' | 'error'>(
+    initialEmail && initialToken ? 'verifying' : 'error',
+  );
+  const [message, setMessage] = useState<string>(
+    initialEmail && initialToken
+      ? 'Verifying your email address...'
+      : 'Verification link is missing required parameters.',
+  );
+
+  useEffect(() => {
+    if (!initialEmail || !initialToken) return;
+    let active = true;
+    fetchWithTimeout(apiUrl('/api/auth/verify-email'), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'AHMEX' },
+      credentials: getApiCredentialsMode(),
+      body: JSON.stringify({ email: initialEmail, token: initialToken }),
+    })
+      .then(async (res) => {
+        const parsed = await parseApiResponse<{ message?: string; error?: string }>(
+          res,
+          'Unable to verify email address.',
+          'auth',
+        );
+        if (!active) return;
+        if (!parsed.ok) {
+          setStatus('error');
+          setMessage(parsed.error);
+          return;
+        }
+        setStatus('success');
+        setMessage(parsed.data.message || 'Your email address has been verified.');
+      })
+      .catch(() => {
+        if (!active) return;
+        setStatus('error');
+        setMessage('Network error while verifying your email address.');
+      });
+    return () => {
+      active = false;
+    };
+  }, [initialEmail, initialToken]);
+
+  return (
+    <div className="min-h-screen bg-[#080D18] text-[#F8FAFC] flex flex-col justify-center px-4 py-12">
+      <div className="max-w-md w-full mx-auto space-y-6">
+        <div className="flex items-center justify-between">
+          <Link to="/" className="inline-flex items-center gap-1.5 text-xs text-[#94A3B8] hover:text-white">
+            <ArrowLeft className="w-3.5 h-3.5" />
+            Back to AHMEX
+          </Link>
+          <AhmexLogo size={24} />
+        </div>
+        <div className="rounded-xl border border-slate-800 bg-[#111C2E] p-6 space-y-4">
+          <div className="flex items-center gap-2">
+            {status === 'success' ? (
+              <CheckCircle2 className="w-5 h-5 text-emerald-400" />
+            ) : status === 'error' ? (
+              <AlertCircle className="w-5 h-5 text-red-400" />
+            ) : (
+              <MailCheck className="w-5 h-5 text-[#22D3EE]" />
+            )}
+            <h1 className="font-display text-lg font-bold">Email Verification</h1>
+          </div>
+          <p className="text-sm text-[#CBD5E1]">{message}</p>
+          <div className="flex gap-3 pt-2">
+            <Link
+              to="/login"
+              className="flex-1 text-center py-2.5 rounded-lg bg-[#3B82F6] text-xs font-medium text-white hover:bg-blue-500"
+            >
+              Sign In
+            </Link>
+            <Link
+              to="/dashboard"
+              className="flex-1 text-center py-2.5 rounded-lg border border-slate-700 text-xs font-medium text-[#CBD5E1] hover:border-slate-500"
+            >
+              Dashboard
+            </Link>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export function ResetPasswordPage() {
+  const location = useLocation();
+  const params = new URLSearchParams(location.search);
+  const initialEmail = params.get('email') || '';
+  const initialToken = params.get('token') || '';
+
+  const [email, setEmail] = useState(initialEmail);
+  const [token, setToken] = useState(initialToken);
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [success, setSuccess] = useState<string | null>(null);
+  const submittingRef = useRef(false);
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (submittingRef.current) return;
+    setError(null);
+    setSuccess(null);
+    const trimmedEmail = email.trim();
+    const trimmedToken = token.trim();
+    if (!trimmedEmail || !EMAIL_PATTERN.test(trimmedEmail)) {
+      setError('Enter a valid email address.');
+      return;
+    }
+    if (trimmedToken.length < 6) {
+      setError('Enter the reset token from your email.');
+      return;
+    }
+    if (newPassword.length < 8) {
+      setError('New password must be at least 8 characters long.');
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      setError('Passwords do not match.');
+      return;
+    }
+    submittingRef.current = true;
+    setLoading(true);
+    try {
+      const res = await fetchWithTimeout(apiUrl('/api/auth/reset-password/confirm'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'AHMEX' },
+        credentials: getApiCredentialsMode(),
+        body: JSON.stringify({ email: trimmedEmail, token: trimmedToken, newPassword }),
+      });
+      const parsed = await parseApiResponse<{ message?: string; error?: string }>(
+        res,
+        'Unable to reset password.',
+        'auth',
+      );
+      if (!parsed.ok) {
+        setError(parsed.error);
+        return;
+      }
+      setSuccess(parsed.data.message || 'Password updated successfully. You can now sign in.');
+      setNewPassword('');
+      setConfirmPassword('');
+    } catch {
+      setError('Network error submitting new password.');
+    } finally {
+      submittingRef.current = false;
+      setLoading(false);
+    }
+  };
+
+  return (
+    <div className="min-h-screen bg-[#080D18] text-[#F8FAFC] flex flex-col justify-center px-4 py-12">
+      <div className="max-w-md w-full mx-auto space-y-6">
+        <div className="flex items-center justify-between">
+          <Link to="/login" className="inline-flex items-center gap-1.5 text-xs text-[#94A3B8] hover:text-white">
+            <ArrowLeft className="w-3.5 h-3.5" />
+            Back to Sign In
+          </Link>
+          <AhmexLogo size={24} />
+        </div>
+        <div className="rounded-xl border border-slate-800 bg-[#111C2E] p-6 space-y-4">
+          <div className="flex items-center gap-2">
+            <KeyRound className="w-4 h-4 text-[#22D3EE]" />
+            <h1 className="font-display text-lg font-bold">Choose a New Password</h1>
+          </div>
+          {error && (
+            <div role="alert" className="flex items-start gap-2 rounded-lg border border-red-500/40 bg-red-950/30 p-3 text-xs text-red-200">
+              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+              <span>{error}</span>
+            </div>
+          )}
+          {success ? (
+            <div className="space-y-4">
+              <div className="rounded-lg border border-emerald-500/30 bg-emerald-950/20 p-3 text-xs text-emerald-200">
+                {success}
+              </div>
+              <Link
+                to="/login"
+                className="block w-full text-center py-2.5 rounded-lg bg-[#3B82F6] text-sm font-medium text-white hover:bg-blue-500"
+              >
+                Continue to Sign In
+              </Link>
+            </div>
+          ) : (
+            <form onSubmit={handleSubmit} noValidate className="space-y-3">
+              <div>
+                <label htmlFor="reset-email" className="block text-xs text-[#94A3B8] mb-1">
+                  Account email
+                </label>
+                <input
+                  id="reset-email"
+                  type="email"
+                  required
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  className="w-full px-3.5 py-2.5 rounded-lg border border-slate-700 bg-[#080D18] text-sm text-[#F8FAFC]"
+                />
+              </div>
+              {!initialToken && (
+                <div>
+                  <label htmlFor="reset-token" className="block text-xs text-[#94A3B8] mb-1">
+                    Reset token
+                  </label>
+                  <input
+                    id="reset-token"
+                    type="text"
+                    required
+                    value={token}
+                    onChange={(e) => setToken(e.target.value)}
+                    className="w-full px-3.5 py-2.5 rounded-lg border border-slate-700 bg-[#080D18] text-sm text-[#F8FAFC]"
+                  />
+                </div>
+              )}
+              <div>
+                <label htmlFor="reset-new-password" className="block text-xs text-[#94A3B8] mb-1">
+                  New password (min 8 characters)
+                </label>
+                <input
+                  id="reset-new-password"
+                  type="password"
+                  required
+                  minLength={8}
+                  value={newPassword}
+                  onChange={(e) => setNewPassword(e.target.value)}
+                  className="w-full px-3.5 py-2.5 rounded-lg border border-slate-700 bg-[#080D18] text-sm text-[#F8FAFC]"
+                />
+              </div>
+              <div>
+                <label htmlFor="reset-confirm-password" className="block text-xs text-[#94A3B8] mb-1">
+                  Confirm new password
+                </label>
+                <input
+                  id="reset-confirm-password"
+                  type="password"
+                  required
+                  minLength={8}
+                  value={confirmPassword}
+                  onChange={(e) => setConfirmPassword(e.target.value)}
+                  className="w-full px-3.5 py-2.5 rounded-lg border border-slate-700 bg-[#080D18] text-sm text-[#F8FAFC]"
+                />
+              </div>
+              <button
+                type="submit"
+                disabled={loading}
+                className="w-full py-2.5 rounded-lg bg-[#3B82F6] text-sm font-medium text-white hover:bg-blue-500 disabled:opacity-60"
+              >
+                {loading ? 'Updating password...' : 'Update Password'}
+              </button>
+            </form>
+          )}
         </div>
       </div>
     </div>

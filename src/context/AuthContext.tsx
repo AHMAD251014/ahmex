@@ -1,5 +1,5 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
-import { parseApiResponse, tryReadApiJson } from '../utils/safeApi.ts';
+import { apiUrl, fetchWithTimeout, getApiCredentialsMode, parseApiResponse, tryReadApiJson } from '../utils/safeApi.ts';
 import type { UserPreferences, UserProfile } from '../types/ahmex.ts';
 
 interface AuthContextValue {
@@ -15,7 +15,7 @@ interface AuthContextValue {
     email: string;
     password: string;
     organization?: string;
-  }) => Promise<{ ok: boolean; error?: string }>;
+  }) => Promise<{ ok: boolean; error?: string; emailVerificationSent?: boolean }>;
   loginDemoWorkspace: () => Promise<{ ok: boolean; error?: string }>;
   logout: () => Promise<void>;
   updateProfile: (payload: {
@@ -46,7 +46,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   useEffect(() => {
-    fetch('/api/auth/session', { credentials: 'same-origin' })
+    fetchWithTimeout(apiUrl('/api/auth/session'), { credentials: getApiCredentialsMode() }, 10_000)
       .then((res) => (res.ok ? tryReadApiJson<{ user?: UserProfile | null }>(res) : null))
       .then((data) => {
         if (data?.user) {
@@ -59,6 +59,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const authFetch = useCallback(
     async (input: RequestInfo | URL, init: RequestInit = {}) => {
+      const target = typeof input === 'string' && input.startsWith('/api/') ? apiUrl(input) : input;
       const headers = new Headers(init.headers);
       headers.set('X-Requested-With', 'AHMEX');
       if (token) {
@@ -67,7 +68,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       if (!headers.has('Content-Type') && init.body && typeof init.body === 'string') {
         headers.set('Content-Type', 'application/json');
       }
-      const res = await fetch(input, { ...init, headers, credentials: 'same-origin' });
+      const res = await fetchWithTimeout(target, { ...init, headers, credentials: getApiCredentialsMode() });
       if (res.status === 401) {
         clearAuthState();
       }
@@ -78,15 +79,16 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const login = useCallback(async (email: string, password: string) => {
     try {
-      const res = await fetch('/api/auth/login', {
+      const res = await fetchWithTimeout(apiUrl('/api/auth/login'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'AHMEX' },
-        credentials: 'same-origin',
+        credentials: getApiCredentialsMode(),
         body: JSON.stringify({ email, password }),
       });
       const parsed = await parseApiResponse<{ token?: string; user?: UserProfile; error?: string }>(
         res,
         'Sign in failed.',
+        'auth',
       );
       if (!parsed.ok || !parsed.data.token || !parsed.data.user) {
         return { ok: false, error: !parsed.ok ? parsed.error : 'Sign in failed.' };
@@ -95,31 +97,37 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       setUser(parsed.data.user);
       return { ok: true };
     } catch {
-      return { ok: false, error: 'Network error while signing in.' };
+      return { ok: false, error: 'Unable to reach the account service. Please try again shortly.' };
     }
   }, []);
 
   const register = useCallback(
     async (payload: { displayName: string; email: string; password: string; organization?: string }) => {
       try {
-        const res = await fetch('/api/auth/register', {
+        const res = await fetchWithTimeout(apiUrl('/api/auth/register'), {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'AHMEX' },
-          credentials: 'same-origin',
+          credentials: getApiCredentialsMode(),
           body: JSON.stringify(payload),
         });
-        const parsed = await parseApiResponse<{ token?: string; user?: UserProfile; error?: string }>(
+        const parsed = await parseApiResponse<{
+          token?: string;
+          user?: UserProfile;
+          emailVerificationSent?: boolean;
+          error?: string;
+        }>(
           res,
           'Registration failed.',
+          'auth',
         );
         if (!parsed.ok || !parsed.data.token || !parsed.data.user) {
           return { ok: false, error: !parsed.ok ? parsed.error : 'Registration failed.' };
         }
         setToken(parsed.data.token);
         setUser(parsed.data.user);
-        return { ok: true };
+        return { ok: true, emailVerificationSent: Boolean(parsed.data.emailVerificationSent) };
       } catch {
-        return { ok: false, error: 'Network error while creating account.' };
+        return { ok: false, error: 'Unable to reach the account service. Please try again shortly.' };
       }
     },
     [],
@@ -127,14 +135,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const loginDemoWorkspace = useCallback(async () => {
     try {
-      const res = await fetch('/api/auth/demo-workspace', {
+      const res = await fetchWithTimeout(apiUrl('/api/auth/demo-workspace'), {
         method: 'POST',
         headers: { 'X-Requested-With': 'AHMEX' },
-        credentials: 'same-origin',
+        credentials: getApiCredentialsMode(),
       });
       const parsed = await parseApiResponse<{ token?: string; user?: UserProfile; error?: string }>(
         res,
         'Could not start demo workspace.',
+        'auth',
       );
       if (!parsed.ok || !parsed.data.token || !parsed.data.user) {
         return { ok: false, error: !parsed.ok ? parsed.error : 'Could not start demo workspace.' };
@@ -143,7 +152,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       setUser(parsed.data.user);
       return { ok: true };
     } catch {
-      return { ok: false, error: 'Network error while starting demo workspace.' };
+      return { ok: false, error: 'Unable to reach the account service. Please try again shortly.' };
     }
   }, []);
 
@@ -151,11 +160,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     try {
       const headers: Record<string, string> = { 'X-Requested-With': 'AHMEX' };
       if (token) headers.Authorization = `Bearer ${token}`;
-      await fetch('/api/auth/logout', {
-        method: 'POST',
-        headers,
-        credentials: 'same-origin',
-      });
+      await fetchWithTimeout(
+        apiUrl('/api/auth/logout'),
+        {
+          method: 'POST',
+          headers,
+          credentials: getApiCredentialsMode(),
+        },
+        8_000,
+      );
     } catch {
       // ignore network failure on logout; clear client state regardless
     }
@@ -175,10 +188,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           'X-Requested-With': 'AHMEX',
         };
         if (token) headers.Authorization = `Bearer ${token}`;
-        const res = await fetch('/api/profile', {
+        const res = await fetchWithTimeout(apiUrl('/api/profile'), {
           method: 'PATCH',
           headers,
-          credentials: 'same-origin',
+          credentials: getApiCredentialsMode(),
           body: JSON.stringify(payload),
         });
         if (res.status === 401) {
@@ -188,6 +201,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         const parsed = await parseApiResponse<{ user?: UserProfile; error?: string }>(
           res,
           'Failed to update profile.',
+          'auth',
         );
         if (!parsed.ok || !parsed.data.user) {
           return { ok: false, error: !parsed.ok ? parsed.error : 'Failed to update profile.' };
@@ -195,7 +209,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         setUser(parsed.data.user);
         return { ok: true };
       } catch {
-        return { ok: false, error: 'Network error updating profile.' };
+        return { ok: false, error: 'Unable to reach the account service. Please try again shortly.' };
       }
     },
     [token, user, clearAuthState],
@@ -210,14 +224,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           'X-Requested-With': 'AHMEX',
         };
         if (token) headers.Authorization = `Bearer ${token}`;
-        const res = await fetch('/api/auth/change-password', {
+        const res = await fetchWithTimeout(apiUrl('/api/auth/change-password'), {
           method: 'POST',
           headers,
-          credentials: 'same-origin',
+          credentials: getApiCredentialsMode(),
           body: JSON.stringify({ currentPassword, newPassword }),
         });
         if (res.status === 401) {
-          const parsed = await parseApiResponse<{ error?: string }>(res, 'Session expired.');
+          const parsed = await parseApiResponse<{ error?: string }>(res, 'Session expired.', 'auth');
           if (parsed.ok || /session|sign in|token|unauthorized/i.test(parsed.error)) {
             clearAuthState();
           }
@@ -226,13 +240,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         const parsed = await parseApiResponse<{ ok?: boolean; error?: string }>(
           res,
           'Failed to update password.',
+          'auth',
         );
         if (!parsed.ok) {
           return { ok: false, error: parsed.error };
         }
         return { ok: true };
       } catch {
-        return { ok: false, error: 'Network error updating password.' };
+        return { ok: false, error: 'Unable to reach the account service. Please try again shortly.' };
       }
     },
     [token, user, clearAuthState],

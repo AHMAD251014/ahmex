@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 import { ArrowRight, CheckCircle2, Globe, GraduationCap, ShieldCheck, Fingerprint } from 'lucide-react';
 import { AhmexLogo } from '../components/AhmexLogo.tsx';
 import { CATEGORY_COLOR_MAP, SeverityLabel } from '../components/SeverityText.tsx';
-import { tryReadApiJson } from '../utils/safeApi.ts';
+import { apiUrl, fetchWithTimeout, tryReadApiJson } from '../utils/safeApi.ts';
 import type { ThreatIncident, ThreatSyncLog } from '../types/ahmex.ts';
 
 export default function LandingPage() {
@@ -15,7 +15,7 @@ export default function LandingPage() {
 
   useEffect(() => {
     let active = true;
-    fetch('/api/threats')
+    fetchWithTimeout(apiUrl('/api/threats'), {}, 12_000)
       .then((res) => (res.ok ? tryReadApiJson<{ incidents?: ThreatIncident[]; syncLogs?: ThreatSyncLog[] }>(res) : null))
       .then((data) => {
         if (!active || !data) return;

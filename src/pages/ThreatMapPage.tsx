@@ -20,7 +20,7 @@ import { CATEGORY_COLOR_MAP, SeverityLabel } from '../components/SeverityText.ts
 import { useAuth } from '../context/AuthContext.tsx';
 import { useToast } from '../context/ToastContext.tsx';
 import { getDemoThreatIncidents } from '../data/demoThreats.ts';
-import { isBackendUnavailableError, readApiJson } from '../utils/safeApi.ts';
+import { apiUrl, fetchWithTimeout, isBackendUnavailableError, readApiJson } from '../utils/safeApi.ts';
 import { computeThreatStatistics, filterThreatIncidents } from '../utils/threatFilter.ts';
 import type {
   FocusCountryCode,
@@ -117,14 +117,14 @@ export default function ThreatMapPage() {
     else setLoading(true);
     setError(null);
     try {
-      const res = await fetch(`/api/threats${force ? '?refresh=true' : ''}`);
+      const res = await fetchWithTimeout(apiUrl(`/api/threats${force ? '?refresh=true' : ''}`), {}, force ? 25_000 : 15_000);
       const data = await readApiJson<{
         incidents?: ThreatIncident[];
         syncLogs?: ThreatSyncLog[];
         ingestionMeta?: ThreatIngestionMeta;
         lastSyncedAt?: string;
         error?: string;
-      }>(res, 'Failed to load threat intelligence.');
+      }>(res, 'Failed to load threat intelligence.', 'threats');
       const incoming = data.incidents ?? [];
       setIncidents(incoming);
       setSyncLogs(data.syncLogs ?? []);
@@ -309,8 +309,8 @@ export default function ThreatMapPage() {
                 Live API backend is unavailable on this host — displaying labeled demonstration records
               </p>
               <p className="text-amber-200/80">
-                Run the Node.js server (<span className="font-mono">npm run build && npm start</span>) to connect live
-                public feeds. None of the demonstration items below are live attacks.
+                The live threat intelligence service is temporarily unreachable on this deployment. None of the
+                demonstration items below represent live attacks.
               </p>
             </div>
             <button

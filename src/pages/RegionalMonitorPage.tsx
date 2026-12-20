@@ -22,7 +22,7 @@ import { useAuth } from '../context/AuthContext.tsx';
 import { useToast } from '../context/ToastContext.tsx';
 import { getDemoThreatIncidents } from '../data/demoThreats.ts';
 import { buildRegionalComparison, incidentMatchesFocusCountry } from '../utils/regionalIntel.ts';
-import { isBackendUnavailableError, readApiJson, tryReadApiJson } from '../utils/safeApi.ts';
+import { apiUrl, fetchWithTimeout, isBackendUnavailableError, readApiJson, tryReadApiJson } from '../utils/safeApi.ts';
 import { filterThreatIncidents } from '../utils/threatFilter.ts';
 import { safeExternalUrl } from '../utils/urlSafety.ts';
 import type {
@@ -118,8 +118,8 @@ export default function RegionalMonitorPage() {
     try {
       const qs = buildQueryString();
       const [regRes, globalRes] = await Promise.all([
-        fetch(`/api/threats/regional?${qs}`),
-        fetch('/api/threats?timePeriod=90d'),
+        fetchWithTimeout(apiUrl(`/api/threats/regional?${qs}`)),
+        fetchWithTimeout(apiUrl('/api/threats?timePeriod=90d')),
       ]);
       const regData = await readApiJson<{
         countries: RegionalCountrySummary[];
@@ -128,7 +128,7 @@ export default function RegionalMonitorPage() {
         syncLogs: ThreatSyncLog[];
         ingestionMeta: ThreatIngestionMeta;
         lastSyncedAt: string;
-      }>(regRes, 'Unable to load regional monitoring data.');
+      }>(regRes, 'Unable to load regional monitoring data.', 'threats');
       setCountries(regData.countries ?? []);
       setFocusIncidents(regData.focusIncidents ?? []);
       setComparison(regData.comparison ?? null);
@@ -218,7 +218,7 @@ export default function RegionalMonitorPage() {
     if (usingOfflineFallback) return;
     const timer = setInterval(async () => {
       try {
-        const res = await fetch('/api/threats/health');
+        const res = await fetchWithTimeout(apiUrl('/api/threats/health'), {}, 10_000);
         if (!res.ok) return;
         const data = await tryReadApiJson<{ ingestionMeta?: ThreatIngestionMeta }>(res);
         const runAt = data?.ingestionMeta?.lastPipelineRunAt;
@@ -242,7 +242,7 @@ export default function RegionalMonitorPage() {
       const canPrivilegedSync = isAuthenticated && !isDemo;
       const res = canPrivilegedSync
         ? await authFetch('/api/threats/sync', { method: 'POST' })
-        : await fetch('/api/threats?refresh=true');
+        : await fetchWithTimeout(apiUrl('/api/threats?refresh=true'), {}, 25_000);
       const data = await readApiJson<{
         error?: string;
         ingestionMeta?: ThreatIngestionMeta;
@@ -256,7 +256,7 @@ export default function RegionalMonitorPage() {
           rejectedRecords?: number;
           lastSyncedAt?: string;
         };
-      }>(res, 'Sync failed.');
+      }>(res, 'Sync failed.', 'threats');
       await loadRegionalData(true);
 
       const summary = data.syncSummary;
@@ -550,8 +550,8 @@ export default function RegionalMonitorPage() {
             className="rounded-xl border border-amber-500/40 bg-amber-950/25 px-4 py-3 text-xs text-amber-100 flex flex-wrap items-center justify-between gap-3"
           >
             <span>
-              Regional API backend is unavailable on this host — displaying labeled demonstration records. Run{' '}
-              <span className="font-mono">npm start</span> for live regional feeds.
+              Regional threat intelligence backend is currently unreachable — displaying labeled demonstration records.
+              Retry once service connectivity is restored.
             </span>
             <button
               type="button"

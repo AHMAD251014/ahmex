@@ -559,6 +559,7 @@ export interface UserProfile {
   email: string;
   role: 'analyst' | 'member';
   isDemo?: boolean;
+  emailVerified?: boolean;
   organization?: string;
   preferences?: UserPreferences;
   createdAt: string;

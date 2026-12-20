@@ -23,7 +23,7 @@ import {
 import { AppShell } from '../components/AppShell.tsx';
 import { EvidenceLedgerCard } from '../components/EvidenceLedgerCard.tsx';
 import { SeverityLabel } from '../components/SeverityText.tsx';
-import { parseApiResponse } from '../utils/safeApi.ts';
+import { apiUrl, fetchWithTimeout, parseApiResponse } from '../utils/safeApi.ts';
 import { useAuth } from '../context/AuthContext.tsx';
 import { useToast } from '../context/ToastContext.tsx';
 import { exportReportToPdf } from '../utils/pdfExport.ts';
@@ -208,19 +208,23 @@ export default function FootprintPage() {
     if (!domainResult || !aiEnabled) return;
     setAiLoading(true);
     try {
-      const res = await fetch('/api/ai/explain-finding', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          asset: domainResult.domain,
-          exposureScore: domainResult.exposureScore,
-          findings: domainResult.findings.map((f) => ({
-            title: f.title,
-            severity: f.severity,
-            evidence: f.evidence,
-          })),
-        }),
-      });
+      const res = await fetchWithTimeout(
+        apiUrl('/api/ai/explain-finding'),
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            asset: domainResult.domain,
+            exposureScore: domainResult.exposureScore,
+            findings: domainResult.findings.map((f) => ({
+              title: f.title,
+              severity: f.severity,
+              evidence: f.evidence,
+            })),
+          }),
+        },
+        25_000,
+      );
       const parsed = await parseApiResponse<{ explanation?: string }>(res, 'Unable to generate summary.');
       setAiFindingText(parsed.ok ? parsed.data.explanation || 'Unable to generate summary.' : parsed.error);
     } catch {
@@ -321,19 +325,23 @@ export default function FootprintPage() {
     if (!ipResult || !aiEnabled) return;
     setIpAiLoading(true);
     try {
-      const res = await fetch('/api/ai/explain-finding', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          asset: ipResult.ip,
-          exposureScore: ipResult.exposureScore,
-          findings: ipResult.findings.map((f) => ({
-            title: f.title,
-            severity: f.severity,
-            evidence: f.evidence,
-          })),
-        }),
-      });
+      const res = await fetchWithTimeout(
+        apiUrl('/api/ai/explain-finding'),
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            asset: ipResult.ip,
+            exposureScore: ipResult.exposureScore,
+            findings: ipResult.findings.map((f) => ({
+              title: f.title,
+              severity: f.severity,
+              evidence: f.evidence,
+            })),
+          }),
+        },
+        25_000,
+      );
       const parsed = await parseApiResponse<{ explanation?: string }>(res, 'Unable to generate summary.');
       setIpAiText(parsed.ok ? parsed.data.explanation || 'Unable to generate summary.' : parsed.error);
     } catch {
