@@ -4,6 +4,7 @@ import { Award, BookOpen, CheckCircle2, History, MailWarning, ShieldQuestion, Sp
 import { AppShell } from '../components/AppShell.tsx';
 import { useAuth } from '../context/AuthContext.tsx';
 import { ACADEMY_COURSES, PHISHING_SCENARIOS } from '../data/academyData.ts';
+import { parseApiResponse, readApiJson } from '../utils/safeApi.ts';
 import type { AcademyProgressState, ScamAnalysisResult } from '../types/ahmex.ts';
 
 export default function AcademyDashboardPage() {
@@ -40,8 +41,7 @@ export default function AcademyDashboardPage() {
     setProgressError(null);
     authFetch('/api/academy/progress')
       .then(async (res) => {
-        if (!res.ok) throw new Error('Unable to load learning progress.');
-        const data = (await res.json()) as { progress?: AcademyProgressState };
+        const data = await readApiJson<{ progress?: AcademyProgressState }>(res, 'Unable to load learning progress.');
         if (data?.progress) setProgress(data.progress);
       })
       .catch(() => {
@@ -63,11 +63,14 @@ export default function AcademyDashboardPage() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ message: scamText, useAiEnrichment: aiEnabled && useAi }),
       });
-      const data = (await res.json()) as { analysis?: ScamAnalysisResult; error?: string };
-      if (!res.ok || !data.analysis) {
-        setScamError(data.error || 'Could not analyze message.');
+      const parsed = await parseApiResponse<{ analysis?: ScamAnalysisResult; error?: string }>(
+        res,
+        'Could not analyze message.',
+      );
+      if (!parsed.ok || !parsed.data.analysis) {
+        setScamError(!parsed.ok ? parsed.error : 'Could not analyze message.');
       } else {
-        setScamResult(data.analysis);
+        setScamResult(parsed.data.analysis);
       }
     } catch {
       setScamError('Network error analyzing message.');
@@ -94,12 +97,15 @@ export default function AcademyDashboardPage() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ question: tutorQuestion }),
       });
-      const data = (await res.json()) as { answer?: string; error?: string };
-      if (!res.ok) {
-        setTutorError(data.error || 'Unable to answer right now.');
+      const parsed = await parseApiResponse<{ answer?: string; error?: string }>(
+        res,
+        'Unable to answer right now.',
+      );
+      if (!parsed.ok) {
+        setTutorError(parsed.error);
         setTutorAnswer(null);
       } else {
-        setTutorAnswer(data.answer || 'No response returned.');
+        setTutorAnswer(parsed.data.answer || 'No response returned.');
       }
     } catch {
       setTutorError('Network error contacting SafeClick instructor.');

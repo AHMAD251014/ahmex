@@ -42,7 +42,14 @@ export type LocationCategory =
   | 'indicator_infrastructure_location'
   | 'unknown';
 
-export type SourceHealthState = 'LIVE' | 'RECENT' | 'STALE' | 'OFFLINE' | 'UNVERIFIED';
+export type SourceHealthState =
+  | 'LIVE'
+  | 'RECENT'
+  | 'STALE'
+  | 'OFFLINE'
+  | 'UNVERIFIED'
+  | 'NO MATCH'
+  | 'NOT CONFIGURED';
 
 export interface MitreTechnique {
   id: string;
@@ -147,6 +154,10 @@ export interface ThreatIngestionMeta {
   totalUpdated: number;
   totalDeduplicated: number;
   totalFailedSources: number;
+  succeededSources?: number;
+  rejectedRecords?: number;
+  cooldownSkipped?: boolean;
+  cooldownRemainingSeconds?: number;
   syncIntervalSeconds: number;
   overallState: SourceHealthState;
 }
@@ -547,6 +558,7 @@ export interface UserProfile {
   displayName: string;
   email: string;
   role: 'analyst' | 'member';
+  isDemo?: boolean;
   organization?: string;
   preferences?: UserPreferences;
   createdAt: string;

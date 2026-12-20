@@ -1387,7 +1387,15 @@ async function runFullIngestionPipeline(forceRefresh: boolean): Promise<CachedTh
 
   // Respect per-provider cooldown on repeated manual refreshes
   if (forceRefresh && cache && nowMs - cache.fetchedAtMs < PROVIDER_MIN_COOLDOWN_MS) {
-    return cache;
+    const remainingSeconds = Math.max(1, Math.ceil((PROVIDER_MIN_COOLDOWN_MS - (nowMs - cache.fetchedAtMs)) / 1000));
+    return {
+      ...cache,
+      ingestionMeta: {
+        ...cache.ingestionMeta,
+        cooldownSkipped: true,
+        cooldownRemainingSeconds: remainingSeconds,
+      },
+    };
   }
 
   // Record attempt timestamps
@@ -1435,7 +1443,7 @@ async function runFullIngestionPipeline(forceRefresh: boolean): Promise<CachedTh
     fetchOsintRssSource('SANS ISC', 'https://isc.sans.edu/rssfeed.xml', 8),
   ]);
 
-  const allIncomingLive = [
+  const rawIncomingLive = [
     ...pkcert.records,
     ...certIn.records,
     ...incd.records,
@@ -1450,7 +1458,21 @@ async function runFullIngestionPipeline(forceRefresh: boolean): Promise<CachedTh
     ...sansIsc.records,
   ];
 
-  // Merge & deduplicate against existing live cached records (keep up to 200 live records)
+  // Validate required title and finite coordinate ranges before merging into cache
+  const allIncomingLive = rawIncomingLive.filter(
+    (item) =>
+      typeof item.title === 'string' &&
+      item.title.trim().length > 0 &&
+      typeof item.latitude === 'number' &&
+      typeof item.longitude === 'number' &&
+      Number.isFinite(item.latitude) &&
+      Number.isFinite(item.longitude) &&
+      Math.abs(item.latitude) <= 90 &&
+      Math.abs(item.longitude) <= 180,
+  );
+  const rejectedRecords = rawIncomingLive.length - allIncomingLive.length;
+
+  // Merge & deduplicate against existing live cached records (keep up to 220 live records)
   const existingLive = (cache?.incidents ?? loadPersistedFallback()?.incidents ?? []).filter(
     (item) => item.dataMode === 'live',
   );
@@ -1493,7 +1515,8 @@ async function runFullIngestionPipeline(forceRefresh: boolean): Promise<CachedTh
   }));
 
   const totalFailedSources = syncLogs.filter((l) => l.status !== 'success').length;
-  const anySuccess = syncLogs.some((l) => l.status === 'success');
+  const succeededSources = syncLogs.filter((l) => l.status === 'success').length;
+  const anySuccess = succeededSources > 0;
   const ingestionMeta: ThreatIngestionMeta = {
     lastPipelineRunAt: nowIso,
     lastSuccessAt: anySuccess ? nowIso : cache?.ingestionMeta.lastSuccessAt,
@@ -1501,6 +1524,10 @@ async function runFullIngestionPipeline(forceRefresh: boolean): Promise<CachedTh
     totalUpdated: updatedCount,
     totalDeduplicated: deduplicatedCount,
     totalFailedSources,
+    succeededSources,
+    rejectedRecords,
+    cooldownSkipped: false,
+    cooldownRemainingSeconds: 0,
     syncIntervalSeconds: Math.round(ttlMs / 1000),
     overallState: computeOverallState(syncLogs),
   };

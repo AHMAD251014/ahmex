@@ -5,6 +5,7 @@ import { AppShell } from '../components/AppShell.tsx';
 import { CATEGORY_COLOR_MAP, SeverityLabel } from '../components/SeverityText.tsx';
 import { useAuth } from '../context/AuthContext.tsx';
 import { safeExternalUrl } from '../utils/urlSafety.ts';
+import { parseApiResponse } from '../utils/safeApi.ts';
 import { LOCATION_CATEGORY_META } from '../utils/regionalIntel.ts';
 import type { ThreatIncident } from '../types/ahmex.ts';
 
@@ -35,13 +36,16 @@ export default function ThreatDetailPage() {
     setAiOutput(null);
     try {
       const res = await fetch(`/api/threats/${encodeURIComponent(id)}`);
-      const data = (await res.json()) as { incident?: ThreatIncident; error?: string };
-      if (!res.ok || !data.incident) {
+      const parsed = await parseApiResponse<{ incident?: ThreatIncident; error?: string }>(
+        res,
+        res.status === 404 ? 'Threat intelligence record not found.' : 'Unable to load threat record.',
+      );
+      if (!parsed.ok || !parsed.data.incident) {
         setIncident(null);
-        setError(data.error || (res.status === 404 ? 'Threat intelligence record not found.' : 'Unable to load threat record.'));
+        setError(!parsed.ok ? parsed.error : 'Threat intelligence record not found.');
         return;
       }
-      setIncident(data.incident);
+      setIncident(parsed.data.incident);
     } catch {
       setIncident(null);
       setError('Network error while loading threat intelligence record.');
@@ -73,12 +77,20 @@ export default function ThreatDetailPage() {
           potentialImpact: incident.potentialImpact,
         }),
       });
-      const data = (await res.json()) as {
+      const parsed = await parseApiResponse<{
         explanation?: string;
         aiAvailable?: boolean;
         notice?: string;
         error?: string;
-      };
+      }>(res, 'Unable to generate explanation.');
+      if (!parsed.ok) {
+        setAiOutput({
+          text: parsed.error,
+          aiAvailable: false,
+        });
+        return;
+      }
+      const data = parsed.data;
       setAiOutput({
         text: data.explanation || data.error || 'Unable to generate explanation.',
         aiAvailable: Boolean(data.aiAvailable),

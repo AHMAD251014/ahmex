@@ -6,6 +6,7 @@ import { SeverityLabel } from '../components/SeverityText.tsx';
 import { useAuth } from '../context/AuthContext.tsx';
 import { useToast } from '../context/ToastContext.tsx';
 import { exportReportToPdf } from '../utils/pdfExport.ts';
+import { parseApiResponse } from '../utils/safeApi.ts';
 import type { SavedReport } from '../types/ahmex.ts';
 
 import { EvidenceLedgerCard } from '../components/EvidenceLedgerCard.tsx';
@@ -21,7 +22,7 @@ const REPORT_TYPE_LABEL: Record<SavedReport['reportType'], string> = {
 };
 
 export default function ReportsPage() {
-  const { isAuthenticated, authChecked, authFetch } = useAuth();
+  const { isAuthenticated, isDemo, authChecked, authFetch } = useAuth();
   const { showToast } = useToast();
   const [reports, setReports] = useState<SavedReport[]>([]);
   const [loading, setLoading] = useState(false);
@@ -30,30 +31,29 @@ export default function ReportsPage() {
   const [expandedId, setExpandedId] = useState<string | null>(null);
 
   const loadReports = useCallback(async () => {
-    if (!isAuthenticated) return;
+    if (!isAuthenticated || isDemo) return;
     setLoading(true);
     setError(null);
     try {
       const res = await authFetch('/api/reports');
-      if (!res.ok) {
-        const err = (await res.json()) as { error?: string };
-        setError(err.error || 'Unable to load saved reports.');
+      const parsed = await parseApiResponse<{ reports?: SavedReport[] }>(res, 'Unable to load saved reports.');
+      if (!parsed.ok) {
+        setError(parsed.error);
         return;
       }
-      const data = (await res.json()) as { reports?: SavedReport[] };
-      setReports(data.reports ?? []);
+      setReports(parsed.data.reports ?? []);
     } catch {
       setError('Network error loading saved reports.');
     } finally {
       setLoading(false);
     }
-  }, [isAuthenticated, authFetch]);
+  }, [isAuthenticated, isDemo, authFetch]);
 
   useEffect(() => {
-    if (authChecked && isAuthenticated) {
+    if (authChecked && isAuthenticated && !isDemo) {
       void loadReports();
     }
-  }, [authChecked, isAuthenticated, loadReports]);
+  }, [authChecked, isAuthenticated, isDemo, loadReports]);
 
   const handleDelete = async (id: string) => {
     try {
@@ -88,15 +88,44 @@ export default function ReportsPage() {
           <Lock className="w-8 h-8 text-[#3B82F6] mx-auto" />
           <h2 className="font-display text-lg font-semibold">Sign in required for Saved Reports</h2>
           <p className="text-sm text-[#94A3B8]">
-            Assessment reports are private to your account. Sign in or enter the Demo Workspace to save and export PDF
-            security reports.
+            Assessment reports are private to your account. Sign in or create a personal account to save and export PDF
+            security reports. Demo Workspace is read-only and does not store private reports.
           </p>
           <div className="flex items-center justify-center gap-3">
-            <Link to="/login" className="px-4 py-2 rounded-lg bg-[#3B82F6] text-xs font-medium text-white">
+            <Link
+              to="/login?next=/reports"
+              className="px-4 py-2 rounded-lg bg-[#3B82F6] text-xs font-medium text-white hover:bg-blue-500"
+            >
               Sign In
             </Link>
-            <Link to="/footprint" className="px-4 py-2 rounded-lg border border-slate-700 text-xs text-[#F8FAFC]">
+            <Link
+              to="/footprint"
+              className="px-4 py-2 rounded-lg border border-slate-700 text-xs text-[#F8FAFC] hover:border-slate-500"
+            >
               Run Assessment
+            </Link>
+          </div>
+        </div>
+      ) : isDemo ? (
+        <div className="rounded-xl border border-amber-500/30 bg-[#111C2E] p-8 text-center max-w-lg mx-auto space-y-4">
+          <Lock className="w-8 h-8 text-amber-400 mx-auto" />
+          <h2 className="font-display text-lg font-semibold">Demo Mode — Read-Only Reports</h2>
+          <p className="text-sm text-[#94A3B8]">
+            The shared Demo Workspace cannot read, save, or delete private security reports. Create a personal account to
+            persist footprint assessments and export saved PDF reports.
+          </p>
+          <div className="flex flex-wrap items-center justify-center gap-3">
+            <Link
+              to="/register?next=/reports"
+              className="px-4 py-2 rounded-lg bg-[#3B82F6] text-xs font-medium text-white hover:bg-blue-500"
+            >
+              Create Account
+            </Link>
+            <Link
+              to="/footprint"
+              className="px-4 py-2 rounded-lg border border-slate-700 text-xs text-[#F8FAFC] hover:border-slate-500"
+            >
+              Explore Footprint Tools
             </Link>
           </div>
         </div>

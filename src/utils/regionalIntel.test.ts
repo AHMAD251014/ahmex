@@ -100,7 +100,7 @@ test('deduplicateAndMergeIncidents preserves earliest firstSeenAt and stable id'
   assert.equal(mergedFirst?.lastSeenAt, '2026-12-18T12:00:00.000Z');
 });
 
-test('computeSourceHealthState classifies LIVE, RECENT, STALE, OFFLINE, and UNVERIFIED', () => {
+test('computeSourceHealthState classifies LIVE, RECENT, STALE, OFFLINE, NO MATCH, NOT CONFIGURED, and UNVERIFIED', () => {
   const nowMs = Date.parse('2026-12-18T12:00:00.000Z');
   const base: ThreatSyncLog = {
     id: 'l1',
@@ -115,9 +115,17 @@ test('computeSourceHealthState classifies LIVE, RECENT, STALE, OFFLINE, and UNVE
     configured: true,
   };
   assert.equal(computeSourceHealthState(base, nowMs), 'LIVE');
+  assert.equal(computeSourceHealthState({ ...base, recordsProcessed: 0 }, nowMs), 'NO MATCH');
   assert.equal(computeSourceHealthState({ ...base, lastSuccessAt: '2026-12-18T09:30:00.000Z' }, nowMs), 'RECENT');
   assert.equal(computeSourceHealthState({ ...base, lastSuccessAt: '2026-12-17T00:00:00.000Z' }, nowMs), 'STALE');
-  assert.equal(computeSourceHealthState({ ...base, status: 'unavailable', configured: false, recordsProcessed: 0 }, nowMs), 'OFFLINE');
+  assert.equal(
+    computeSourceHealthState(
+      { ...base, status: 'degraded', configured: true, recordsProcessed: 0, lastSuccessAt: undefined },
+      nowMs,
+    ),
+    'OFFLINE',
+  );
+  assert.equal(computeSourceHealthState({ ...base, status: 'unavailable', configured: false, recordsProcessed: 0 }, nowMs), 'NOT CONFIGURED');
   assert.equal(computeSourceHealthState({ ...base, dataMode: 'demonstration' }, nowMs), 'UNVERIFIED');
 });
 

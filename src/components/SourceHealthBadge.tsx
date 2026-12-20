@@ -5,6 +5,8 @@ const HEALTH_STYLE: Record<SourceHealthState, { dot: string; text: string; label
   RECENT: { dot: 'bg-[#22D3EE]', text: 'text-[#22D3EE]', label: 'RECENT' },
   STALE: { dot: 'bg-[#F59E0B]', text: 'text-[#F59E0B]', label: 'STALE' },
   OFFLINE: { dot: 'bg-[#EF4444]', text: 'text-[#EF4444]', label: 'OFFLINE' },
+  'NO MATCH': { dot: 'bg-[#64748B]', text: 'text-[#CBD5E1]', label: 'NO MATCH' },
+  'NOT CONFIGURED': { dot: 'bg-[#475569]', text: 'text-[#94A3B8]', label: 'NOT CONFIGURED' },
   UNVERIFIED: { dot: 'bg-[#94A3B8]', text: 'text-[#94A3B8]', label: 'UNVERIFIED' },
 };
 

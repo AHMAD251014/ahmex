@@ -7,7 +7,7 @@ import { useToast } from '../context/ToastContext.tsx';
 import type { FocusCountryCode, UserPreferences } from '../types/ahmex.ts';
 
 export default function SettingsPage() {
-  const { user, isAuthenticated, authChecked, preferences, updateProfile, changePassword, logout } = useAuth();
+  const { user, isAuthenticated, isDemo, authChecked, preferences, updateProfile, changePassword, logout } = useAuth();
   const { showToast } = useToast();
   const navigate = useNavigate();
 
@@ -19,7 +19,7 @@ export default function SettingsPage() {
   const [pwSaving, setPwSaving] = useState(false);
   const [pwError, setPwError] = useState<string | null>(null);
 
-  const isDemoAccount = user?.email.toLowerCase() === 'demo-workspace@ahmex.local';
+  const isDemoAccount = isDemo;
 
   const handleTogglePreference = async (
     key: Exclude<keyof UserPreferences, 'alertFocusCountries'>,
@@ -93,15 +93,27 @@ export default function SettingsPage() {
         <div className="rounded-xl border border-slate-800 bg-[#111C2E] p-8 text-center max-w-lg mx-auto space-y-4">
           <Lock className="w-8 h-8 text-[#3B82F6] mx-auto" />
           <h2 className="font-display text-lg font-semibold">Sign in to manage account settings</h2>
-          <Link to="/login" className="inline-block px-4 py-2 rounded-lg bg-[#3B82F6] text-xs font-medium text-white">
+          <Link
+            to="/login?next=/settings"
+            className="inline-block px-4 py-2 rounded-lg bg-[#3B82F6] text-xs font-medium text-white hover:bg-blue-500"
+          >
             Sign In
           </Link>
         </div>
       ) : (
         <div className="max-w-2xl space-y-6">
+          {isDemoAccount && (
+            <div className="rounded-xl border border-amber-500/30 bg-amber-950/20 p-4 text-xs text-amber-200">
+              Account settings and password updates are read-only in Demo Mode.{' '}
+              <Link to="/register?next=/settings" className="text-[#22D3EE] hover:underline font-medium">
+                Create a personal account
+              </Link>{' '}
+              to save your preferences.
+            </div>
+          )}
           <div className="rounded-xl border border-slate-800 bg-[#111C2E] p-6 space-y-4">
             <h2 className="font-display text-base font-semibold">Display & Intelligence Preferences</h2>
-            <label className="flex items-center justify-between gap-4 text-sm cursor-pointer">
+            <label className={`flex items-center justify-between gap-4 text-sm ${isDemoAccount ? 'opacity-60 cursor-not-allowed' : 'cursor-pointer'}`}>
               <div>
                 <p className="font-medium text-[#F8FAFC]">Explicit Demonstration Data Banner</p>
                 <p className="text-xs text-[#94A3B8]">
@@ -111,14 +123,14 @@ export default function SettingsPage() {
               </div>
               <input
                 type="checkbox"
-                disabled={savingPref}
+                disabled={savingPref || isDemoAccount}
                 checked={preferences.showDemoBanner}
                 onChange={(e) => void handleTogglePreference('showDemoBanner', e.target.checked)}
                 className="accent-[#3B82F6] w-4 h-4 shrink-0"
               />
             </label>
 
-            <label className="flex items-center justify-between gap-4 text-sm cursor-pointer pt-3 border-t border-slate-800">
+            <label className={`flex items-center justify-between gap-4 text-sm pt-3 border-t border-slate-800 ${isDemoAccount ? 'opacity-60 cursor-not-allowed' : 'cursor-pointer'}`}>
               <div>
                 <p className="font-medium text-[#F8FAFC]">Server-Side AI Intelligence Summaries</p>
                 <p className="text-xs text-[#94A3B8]">
@@ -128,7 +140,7 @@ export default function SettingsPage() {
               </div>
               <input
                 type="checkbox"
-                disabled={savingPref}
+                disabled={savingPref || isDemoAccount}
                 checked={preferences.aiExplanationsEnabled}
                 onChange={(e) => void handleTogglePreference('aiExplanationsEnabled', e.target.checked)}
                 className="accent-[#3B82F6] w-4 h-4 shrink-0"
@@ -180,14 +192,14 @@ export default function SettingsPage() {
                     ? Boolean(preferences[item.key])
                     : preferences[item.key] !== false;
                 return (
-                  <label key={item.key} className="flex items-center justify-between gap-4 text-sm cursor-pointer">
+                  <label key={item.key} className={`flex items-center justify-between gap-4 text-sm ${isDemoAccount ? 'opacity-60 cursor-not-allowed' : 'cursor-pointer'}`}>
                     <div>
                       <p className="font-medium text-[#F8FAFC]">{item.title}</p>
                       <p className="text-xs text-[#94A3B8]">{item.desc}</p>
                     </div>
                     <input
                       type="checkbox"
-                      disabled={savingPref}
+                      disabled={savingPref || isDemoAccount}
                       checked={checked}
                       onChange={(e) => void handleTogglePreference(item.key, e.target.checked)}
                       className="accent-[#3B82F6] w-4 h-4 shrink-0"
@@ -211,9 +223,9 @@ export default function SettingsPage() {
                     <button
                       key={c.code}
                       type="button"
-                      disabled={savingPref}
+                      disabled={savingPref || isDemoAccount}
                       onClick={() => void handleToggleFocusCountry(c.code)}
-                      className={`px-3 py-1.5 rounded-lg text-xs font-medium border transition-colors ${
+                      className={`px-3 py-1.5 rounded-lg text-xs font-medium border transition-colors disabled:opacity-60 ${
                         active
                           ? 'bg-[#3B82F6]/20 border-[#3B82F6] text-[#F8FAFC]'
                           : 'bg-[#080D18] border-slate-700 text-[#94A3B8]'

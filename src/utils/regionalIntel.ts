@@ -281,7 +281,7 @@ export function deduplicateAndMergeIncidents(
 
 export function computeSourceHealthState(log: ThreatSyncLog, nowMs: number = Date.now()): SourceHealthState {
   if (log.status === 'unavailable' && !log.configured) {
-    return 'OFFLINE';
+    return 'NOT CONFIGURED';
   }
   if (log.status === 'degraded' && log.recordsProcessed === 0) {
     return log.lastSuccessAt ? 'STALE' : 'OFFLINE';
@@ -293,7 +293,9 @@ export function computeSourceHealthState(log: ThreatSyncLog, nowMs: number = Dat
   const referenceIso = log.lastSuccessAt ?? log.syncedAt;
   const ageMs = nowMs - Date.parse(referenceIso);
   if (Number.isNaN(ageMs)) return 'UNVERIFIED';
-  if (log.status === 'success' && ageMs <= thresholdMs) return 'LIVE';
+  if (log.status === 'success' && ageMs <= thresholdMs) {
+    return log.recordsProcessed === 0 ? 'NO MATCH' : 'LIVE';
+  }
   if (ageMs <= thresholdMs * 4) return 'RECENT';
   return 'STALE';
 }

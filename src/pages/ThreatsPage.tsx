@@ -5,6 +5,8 @@ import { AppShell } from '../components/AppShell.tsx';
 import { IncidentDetailDrawer } from '../components/IncidentDetailDrawer.tsx';
 import { CATEGORY_COLOR_MAP, SeverityLabel } from '../components/SeverityText.tsx';
 import { useToast } from '../context/ToastContext.tsx';
+import { getDemoThreatIncidents } from '../data/demoThreats.ts';
+import { isBackendUnavailableError, readApiJson } from '../utils/safeApi.ts';
 import { safeExternalUrl } from '../utils/urlSafety.ts';
 import type { ThreatIncident, ThreatSeverity, ThreatSyncLog } from '../types/ahmex.ts';
 
@@ -25,6 +27,7 @@ export default function ThreatsPage() {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [usingOfflineFallback, setUsingOfflineFallback] = useState(false);
   const [selected, setSelected] = useState<ThreatIncident | null>(null);
 
   useEffect(() => {
@@ -42,19 +45,41 @@ export default function ThreatsPage() {
     setError(null);
     try {
       const res = await fetch(`/api/threats${refresh ? '?refresh=true' : ''}`);
-      const data = (await res.json()) as {
+      const data = await readApiJson<{
         incidents?: ThreatIncident[];
         syncLogs?: ThreatSyncLog[];
         error?: string;
-      };
-      if (!res.ok) throw new Error(data.error || 'Failed to load threat intelligence feed.');
+      }>(res, 'Failed to load threat intelligence feed.');
       setIncidents(data.incidents ?? []);
       setSyncLogs(data.syncLogs ?? []);
+      setUsingOfflineFallback(false);
       if (refresh) showToast(`Sources refreshed (${(data.incidents ?? []).length} records).`, 'success');
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Unable to load threat feed.';
-      setError(msg);
-      if (refresh) showToast(msg, 'error');
+      if (isBackendUnavailableError(err)) {
+        const fallback = getDemoThreatIncidents();
+        setIncidents(fallback);
+        setSyncLogs([
+          {
+            id: 'offline-demo-fallback',
+            provider: 'AHMEX Advisory',
+            status: 'unavailable',
+            dataMode: 'demonstration',
+            healthState: 'UNVERIFIED',
+            configured: false,
+            scope: 'Global',
+            recordsProcessed: fallback.length,
+            syncedAt: new Date().toISOString(),
+            message: 'Live API endpoint (/api/threats) unavailable on this host. Showing labeled demonstration records.',
+          },
+        ]);
+        setUsingOfflineFallback(true);
+        setError(null);
+        if (refresh) showToast('Live API unavailable; showing labeled demonstration records.', 'info');
+      } else {
+        setError(msg);
+        if (refresh) showToast(msg, 'error');
+      }
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -152,12 +177,31 @@ export default function ThreatsPage() {
           </button>
         </div>
 
+        {usingOfflineFallback && (
+          <div
+            role="status"
+            className="rounded-xl border border-amber-500/40 bg-amber-950/25 px-4 py-3 text-xs text-amber-100 flex flex-wrap items-center justify-between gap-3"
+          >
+            <span>
+              Live API backend is unavailable on this host — displaying labeled demonstration records. Run{' '}
+              <span className="font-mono">npm start</span> for live public feeds.
+            </span>
+            <button
+              type="button"
+              onClick={() => void loadFeed(false)}
+              className="px-3 py-1.5 rounded-lg border border-amber-400/50 bg-amber-500/15 font-medium text-amber-100 hover:bg-amber-500/25 shrink-0"
+            >
+              Retry Live API
+            </button>
+          </div>
+        )}
+
         {error && (
           <div className="rounded-xl border border-red-500/40 bg-red-950/30 p-4 text-xs text-red-200 flex items-center justify-between gap-3">
             <span>{error}</span>
             <button
               type="button"
-              onClick={() => void loadFeed(true)}
+              onClick={() => void loadFeed(false)}
               className="px-3 py-1.5 rounded bg-red-600 font-medium text-white shrink-0"
             >
               Retry

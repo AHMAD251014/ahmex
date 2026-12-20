@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 import { AhmexLogo } from './AhmexLogo.tsx';
 import { useAuth } from '../context/AuthContext.tsx';
+import { readApiJson, tryReadApiJson } from '../utils/safeApi.ts';
 import type { SavedReport, ThreatIncident } from '../types/ahmex.ts';
 import { SeverityLabel } from './SeverityText.tsx';
 
@@ -62,7 +63,7 @@ export function AppShell({
 }) {
   const location = useLocation();
   const navigate = useNavigate();
-  const { user, isAuthenticated, preferences, logout, authFetch } = useAuth();
+  const { user, isAuthenticated, isDemo, preferences, logout, authFetch } = useAuth();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [headerQuery, setHeaderQuery] = useState('');
 
@@ -113,19 +114,18 @@ export function AppShell({
       qs.set('includeSyncFailures', String(Boolean(preferences.alertSyncFailures)));
 
       const threatsRes = await fetch(`/api/threats/alerts?${qs.toString()}`);
-      if (!threatsRes.ok) throw new Error('Unable to load alerts.');
-      const threatsData = (await threatsRes.json()) as {
+      const threatsData = await readApiJson<{
         alerts?: ThreatIncident[];
         syncFailures?: Array<{ provider: string; healthState: string; message: string }>;
-      };
+      }>(threatsRes, 'Unable to load alerts.');
       setNotifThreats((threatsData.alerts || []).slice(0, 4));
       setNotifSyncFailures((threatsData.syncFailures || []).slice(0, 3));
 
-      if (isAuthenticated) {
+      if (isAuthenticated && !isDemo) {
         const repRes = await authFetch('/api/reports');
         if (repRes.ok) {
-          const repData = (await repRes.json()) as { reports?: SavedReport[] };
-          setNotifReports((repData.reports || []).slice(0, 3));
+          const repData = await tryReadApiJson<{ reports?: SavedReport[] }>(repRes);
+          setNotifReports((repData?.reports || []).slice(0, 3));
         } else {
           setNotifReports([]);
         }
@@ -137,7 +137,7 @@ export function AppShell({
     } finally {
       setNotifLoading(false);
     }
-  }, [isAuthenticated, authFetch, preferences]);
+  }, [isAuthenticated, isDemo, authFetch, preferences]);
 
   useEffect(() => {
     if (!notifOpen) return;
@@ -225,7 +225,14 @@ export function AppShell({
             onClick={() => setMobileOpen(false)}
             className="min-w-0 hover:text-white transition-colors"
           >
-            <p className="font-medium text-[#F8FAFC] truncate">{user.displayName}</p>
+            <div className="flex items-center gap-1.5 min-w-0">
+              <p className="font-medium text-[#F8FAFC] truncate">{user.displayName}</p>
+              {isDemo && (
+                <span className="shrink-0 rounded border border-amber-500/40 bg-amber-950/50 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-amber-300">
+                  DEMO
+                </span>
+              )}
+            </div>
             <p className="truncate text-[#94A3B8]">{user.email}</p>
           </Link>
           <button
@@ -458,6 +465,10 @@ export function AppShell({
                               </Link>{' '}
                               to view saved footprint reports.
                             </p>
+                          ) : isDemo ? (
+                            <p className="text-amber-300/90">
+                              Private saved reports are disabled in Demo Mode. Create a personal account to save data.
+                            </p>
                           ) : notifReports.length === 0 ? (
                             <p className="text-slate-500">No saved reports yet.</p>
                           ) : (
@@ -502,6 +513,29 @@ export function AppShell({
             )}
           </div>
         </header>
+
+        {isDemo && (
+          <div
+            role="status"
+            aria-label="Demo Workspace Mode"
+            className="border-b border-amber-500/30 bg-amber-950/30 px-4 sm:px-6 py-2 text-xs text-amber-200 flex flex-wrap items-center justify-between gap-2"
+          >
+            <div className="flex items-center gap-2 min-w-0">
+              <span className="shrink-0 rounded border border-amber-400/50 bg-amber-500/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold tracking-wide text-amber-200">
+                DEMO MODE
+              </span>
+              <span className="truncate">
+                Demo Workspace — read-only sandbox for private reports and account writes.
+              </span>
+            </div>
+            <Link
+              to="/register"
+              className="text-xs font-medium text-[#22D3EE] hover:text-cyan-300 whitespace-nowrap"
+            >
+              Create personal account →
+            </Link>
+          </div>
+        )}
 
         <main className="flex-1 p-4 sm:p-6 max-w-[1440px] w-full mx-auto">
           {breadcrumbs && breadcrumbs.length > 0 && (

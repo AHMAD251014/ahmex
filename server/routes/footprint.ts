@@ -1,7 +1,13 @@
 import crypto from 'node:crypto';
 import { Router } from 'express';
 import { z } from 'zod';
-import { attachOptionalUser, requireAuth, type AuthenticatedRequest } from '../middleware/auth.ts';
+import {
+  attachOptionalUser,
+  isDemoAccount,
+  requireAuth,
+  requireNonDemo,
+  type AuthenticatedRequest,
+} from '../middleware/auth.ts';
 import { createRateLimiter } from '../middleware/rateLimit.ts';
 import {
   analyzeDomainExposure,
@@ -102,7 +108,7 @@ router.post('/domain', scanLimiter, attachOptionalUser, async (req: Authenticate
 
   try {
     const result = await analyzeDomainExposure(parsed.data.domain);
-    if (req.user) {
+    if (req.user && !isDemoAccount(req.user)) {
       const db = loadDb();
       pushUserAssessment(db, {
         id: crypto.randomUUID(),
@@ -141,7 +147,7 @@ router.post('/ip', scanLimiter, attachOptionalUser, async (req: AuthenticatedReq
 
   try {
     const result = await analyzeIpExposure(parsed.data.ip);
-    if (req.user) {
+    if (req.user && !isDemoAccount(req.user)) {
       const db = loadDb();
       pushUserAssessment(db, {
         id: crypto.randomUUID(),
@@ -180,7 +186,7 @@ router.post('/url', scanLimiter, attachOptionalUser, async (req: AuthenticatedRe
 
   try {
     const result = await analyzeUrlExposure(parsed.data.url);
-    if (req.user) {
+    if (req.user && !isDemoAccount(req.user)) {
       const db = loadDb();
       pushUserAssessment(db, {
         id: crypto.randomUUID(),
@@ -223,7 +229,7 @@ router.post('/username', scanLimiter, attachOptionalUser, async (req: Authentica
     const score = Math.min(100, foundCount * 16);
     const checkedAt = new Date().toISOString();
 
-    if (req.user) {
+    if (req.user && !isDemoAccount(req.user)) {
       const db = loadDb();
       pushUserAssessment(db, {
         id: crypto.randomUUID(),
@@ -268,7 +274,7 @@ router.post('/privacy-check', scanLimiter, attachOptionalUser, (req: Authenticat
   const evaluation = calculatePrivacyAssessmentScore(parsed.data);
   const assessedAt = new Date().toISOString();
 
-  if (req.user) {
+  if (req.user && !isDemoAccount(req.user)) {
     const db = loadDb();
     pushUserAssessment(db, {
       id: crypto.randomUUID(),
@@ -304,7 +310,7 @@ async function handleEmailInvestigation(req: AuthenticatedRequest, res: import('
 
   try {
     const result = await analyzeEmailExposure(parsed.data.email);
-    if (req.user) {
+    if (req.user && !isDemoAccount(req.user)) {
       const db = loadDb();
       pushUserAssessment(db, {
         id: crypto.randomUUID(),
@@ -349,13 +355,13 @@ async function handleEmailInvestigation(req: AuthenticatedRequest, res: import('
 router.post('/email', scanLimiter, attachOptionalUser, handleEmailInvestigation);
 router.post('/email-checklist', scanLimiter, attachOptionalUser, handleEmailInvestigation);
 
-router.get('/history', requireAuth, (req: AuthenticatedRequest, res) => {
+router.get('/history', requireAuth, requireNonDemo, (req: AuthenticatedRequest, res) => {
   const db = loadDb();
   const assessments = db.assessments.filter((a) => a.userId === req.user!.id);
   res.json({ assessments });
 });
 
-router.get('/history/:id', requireAuth, (req: AuthenticatedRequest, res) => {
+router.get('/history/:id', requireAuth, requireNonDemo, (req: AuthenticatedRequest, res) => {
   const db = loadDb();
   const assessment = db.assessments.find((a) => a.id === req.params.id && a.userId === req.user!.id);
   if (!assessment) {
@@ -365,7 +371,7 @@ router.get('/history/:id', requireAuth, (req: AuthenticatedRequest, res) => {
   res.json({ assessment });
 });
 
-router.delete('/history/:id', requireAuth, (req: AuthenticatedRequest, res) => {
+router.delete('/history/:id', requireAuth, requireNonDemo, (req: AuthenticatedRequest, res) => {
   const db = loadDb();
   const idx = db.assessments.findIndex((a) => a.id === req.params.id && a.userId === req.user!.id);
   if (idx === -1) {
@@ -377,7 +383,7 @@ router.delete('/history/:id', requireAuth, (req: AuthenticatedRequest, res) => {
   res.json({ ok: true });
 });
 
-router.delete('/history', requireAuth, (req: AuthenticatedRequest, res) => {
+router.delete('/history', requireAuth, requireNonDemo, (req: AuthenticatedRequest, res) => {
   const db = loadDb();
   const before = db.assessments.length;
   db.assessments = db.assessments.filter((a) => a.userId !== req.user!.id);
@@ -386,7 +392,7 @@ router.delete('/history', requireAuth, (req: AuthenticatedRequest, res) => {
   res.json({ ok: true, removed });
 });
 
-router.get('/reports', requireAuth, (req: AuthenticatedRequest, res) => {
+router.get('/reports', requireAuth, requireNonDemo, (req: AuthenticatedRequest, res) => {
   const db = loadDb();
   const reports = db.reports.filter((r) => r.userId === req.user!.id);
   res.json({ reports });
@@ -394,14 +400,14 @@ router.get('/reports', requireAuth, (req: AuthenticatedRequest, res) => {
 
 export const reportsRouter = Router();
 
-reportsRouter.get('/', requireAuth, (req: AuthenticatedRequest, res) => {
+reportsRouter.get('/', requireAuth, requireNonDemo, (req: AuthenticatedRequest, res) => {
   const db = loadDb();
   const reports = db.reports.filter((r) => r.userId === req.user!.id);
   const assessments = db.assessments.filter((a) => a.userId === req.user!.id);
   res.json({ reports, assessments });
 });
 
-reportsRouter.get('/:id', requireAuth, (req: AuthenticatedRequest, res) => {
+reportsRouter.get('/:id', requireAuth, requireNonDemo, (req: AuthenticatedRequest, res) => {
   const db = loadDb();
   const report = db.reports.find((r) => r.id === req.params.id && r.userId === req.user!.id);
   if (!report) {
@@ -411,7 +417,7 @@ reportsRouter.get('/:id', requireAuth, (req: AuthenticatedRequest, res) => {
   res.json({ report });
 });
 
-reportsRouter.post('/', requireAuth, (req: AuthenticatedRequest, res) => {
+reportsRouter.post('/', requireAuth, requireNonDemo, (req: AuthenticatedRequest, res) => {
   const parsed = SaveReportSchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Invalid report payload.' });
@@ -429,7 +435,7 @@ reportsRouter.post('/', requireAuth, (req: AuthenticatedRequest, res) => {
   res.status(201).json({ report: newReport });
 });
 
-reportsRouter.delete('/:id', requireAuth, (req: AuthenticatedRequest, res) => {
+reportsRouter.delete('/:id', requireAuth, requireNonDemo, (req: AuthenticatedRequest, res) => {
   const db = loadDb();
   const idx = db.reports.findIndex((r) => r.id === req.params.id && r.userId === req.user!.id);
   if (idx === -1) {

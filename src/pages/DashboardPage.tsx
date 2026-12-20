@@ -6,6 +6,9 @@ import { AppShell } from '../components/AppShell.tsx';
 import { SeverityLabel } from '../components/SeverityText.tsx';
 import { useAuth } from '../context/AuthContext.tsx';
 import { ACADEMY_COURSES } from '../data/academyData.ts';
+import { getDemoThreatIncidents } from '../data/demoThreats.ts';
+import { isBackendUnavailableError, readApiJson, tryReadApiJson } from '../utils/safeApi.ts';
+import { computeThreatStatistics } from '../utils/threatFilter.ts';
 import type { AcademyProgressState, ThreatIncident, ThreatStatistics } from '../types/ahmex.ts';
 
 interface AssessmentSummary {
@@ -25,19 +28,20 @@ export default function DashboardPage() {
   const [progress, setProgress] = useState<AcademyProgressState | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [usingOfflineFallback, setUsingOfflineFallback] = useState(false);
 
   const loadDashboard = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
       const threatsRes = await fetch('/api/threats');
-      if (!threatsRes.ok) throw new Error('Unable to load threat intelligence overview.');
-      const data = (await threatsRes.json()) as {
+      const data = await readApiJson<{
         incidents?: ThreatIncident[];
         statistics?: ThreatStatistics;
-      };
+      }>(threatsRes, 'Unable to load threat intelligence overview.');
       setIncidents((data.incidents ?? []).slice(0, 5));
       setStats(data.statistics ?? null);
+      setUsingOfflineFallback(false);
 
       if (isAuthenticated) {
         const [repRes, progRes] = await Promise.all([
@@ -45,19 +49,27 @@ export default function DashboardPage() {
           authFetch('/api/academy/progress'),
         ]);
         if (repRes.ok) {
-          const repData = (await repRes.json()) as { assessments?: AssessmentSummary[] };
-          setAssessments((repData.assessments ?? []).slice(0, 4));
+          const repData = await tryReadApiJson<{ assessments?: AssessmentSummary[] }>(repRes);
+          setAssessments((repData?.assessments ?? []).slice(0, 4));
         }
         if (progRes.ok) {
-          const progData = (await progRes.json()) as { progress?: AcademyProgressState };
-          if (progData.progress) setProgress(progData.progress);
+          const progData = await tryReadApiJson<{ progress?: AcademyProgressState }>(progRes);
+          if (progData?.progress) setProgress(progData.progress);
         }
       } else {
         setAssessments([]);
         setProgress(null);
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to load dashboard data.');
+      if (isBackendUnavailableError(err)) {
+        const fallback = getDemoThreatIncidents();
+        setIncidents(fallback.slice(0, 5));
+        setStats(computeThreatStatistics(fallback));
+        setUsingOfflineFallback(true);
+        setError(null);
+      } else {
+        setError(err instanceof Error ? err.message : 'Unable to load dashboard data.');
+      }
     } finally {
       setLoading(false);
     }
@@ -76,6 +88,26 @@ export default function DashboardPage() {
       subtitle="Unified view across Global ThreatMap, Digital Footprint Intelligence, and SafeClick Academy"
     >
       <div className="space-y-6">
+        {usingOfflineFallback && (
+          <div
+            role="status"
+            className="rounded-xl border border-amber-500/40 bg-amber-950/25 px-4 py-3 text-xs text-amber-100 flex flex-wrap items-center justify-between gap-3"
+          >
+            <span>
+              Live API backend is unavailable on this host — displaying labeled demonstration overview metrics. Run{' '}
+              <span className="font-mono">npm start</span> for live feeds.
+            </span>
+            <button
+              type="button"
+              onClick={loadDashboard}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-amber-400/50 bg-amber-500/15 font-medium text-amber-100 hover:bg-amber-500/25 shrink-0"
+            >
+              <RefreshCw className="w-3.5 h-3.5" />
+              Retry Live API
+            </button>
+          </div>
+        )}
+
         {error && (
           <div className="rounded-xl border border-red-500/40 bg-red-950/30 p-4 text-xs text-red-200 flex items-center justify-between gap-3">
             <span>{error}</span>

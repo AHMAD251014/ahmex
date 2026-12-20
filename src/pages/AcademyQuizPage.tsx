@@ -5,6 +5,7 @@ import { AppShell } from '../components/AppShell.tsx';
 import { useAuth } from '../context/AuthContext.tsx';
 import { useToast } from '../context/ToastContext.tsx';
 import { QUIZ_QUESTIONS } from '../data/academyData.ts';
+import { parseApiResponse } from '../utils/safeApi.ts';
 
 type DifficultyFilter = 'All' | 'Beginner' | 'Intermediate' | 'Advanced';
 
@@ -62,28 +63,29 @@ export default function AcademyQuizPage() {
         method: 'POST',
         body: JSON.stringify(payload),
       });
-      const data = (await res.json()) as {
+      const parsed = await parseApiResponse<{
         score?: number;
         totalQuestions?: number;
         evaluations?: EvaluationRow[];
         savedToAccount?: boolean;
         error?: string;
-      };
-      if (!res.ok || !Array.isArray(data.evaluations) || typeof data.score !== 'number') {
-        const msg = data.error || 'Unable to grade quiz right now.';
+      }>(res, 'Unable to grade quiz right now.');
+      if (!parsed.ok || !Array.isArray(parsed.data.evaluations) || typeof parsed.data.score !== 'number') {
+        const msg = !parsed.ok ? parsed.error : 'Unable to grade quiz right now.';
         setSubmitError(msg);
         showToast(msg, 'error');
         return;
       }
-      const totalQuestions = data.totalQuestions ?? data.evaluations.length;
+      const { score, evaluations, savedToAccount } = parsed.data;
+      const totalQuestions = parsed.data.totalQuestions ?? evaluations.length;
       setResult({
-        score: data.score,
+        score,
         totalQuestions,
-        evaluations: data.evaluations,
-        savedToAccount: Boolean(data.savedToAccount),
+        evaluations,
+        savedToAccount: Boolean(savedToAccount),
       });
       showToast(
-        `Scored ${data.score}/${totalQuestions}${data.savedToAccount ? ' · Saved to account' : ''}`,
+        `Scored ${score}/${totalQuestions}${savedToAccount ? ' · Saved to account' : ''}`,
         'success',
       );
     } catch {

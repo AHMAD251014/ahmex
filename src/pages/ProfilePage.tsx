@@ -4,10 +4,11 @@ import { Award, Lock, User } from 'lucide-react';
 import { AppShell } from '../components/AppShell.tsx';
 import { useAuth } from '../context/AuthContext.tsx';
 import { useToast } from '../context/ToastContext.tsx';
+import { readApiJson } from '../utils/safeApi.ts';
 import type { AcademyProgressState } from '../types/ahmex.ts';
 
 export default function ProfilePage() {
-  const { user, isAuthenticated, authChecked, updateProfile, authFetch } = useAuth();
+  const { user, isAuthenticated, isDemo, authChecked, updateProfile, authFetch } = useAuth();
   const { showToast } = useToast();
   const [displayName, setDisplayName] = useState(user?.displayName ?? '');
   const [organization, setOrganization] = useState(user?.organization ?? '');
@@ -24,8 +25,7 @@ export default function ProfilePage() {
       setProgressError(null);
       authFetch('/api/academy/progress')
         .then(async (r) => {
-          if (!r.ok) throw new Error('Unable to load learning summary.');
-          const d = (await r.json()) as { progress?: AcademyProgressState };
+          const d = await readApiJson<{ progress?: AcademyProgressState }>(r, 'Unable to load learning summary.');
           if (d?.progress) setProgress(d.progress);
         })
         .catch(() => {
@@ -58,7 +58,10 @@ export default function ProfilePage() {
         <div className="rounded-xl border border-slate-800 bg-[#111C2E] p-8 text-center max-w-lg mx-auto space-y-4">
           <Lock className="w-8 h-8 text-[#3B82F6] mx-auto" />
           <h2 className="font-display text-lg font-semibold">Sign in to view your profile</h2>
-          <Link to="/login" className="inline-block px-4 py-2 rounded-lg bg-[#3B82F6] text-xs font-medium text-white">
+          <Link
+            to="/login?next=/profile"
+            className="inline-block px-4 py-2 rounded-lg bg-[#3B82F6] text-xs font-medium text-white hover:bg-blue-500"
+          >
             Sign In
           </Link>
         </div>
@@ -75,6 +78,16 @@ export default function ProfilePage() {
               </div>
             </div>
 
+            {isDemo && (
+              <div className="rounded-lg border border-amber-500/30 bg-amber-950/20 p-3 text-xs text-amber-200">
+                Profile edits are disabled in the shared Demo Workspace.{' '}
+                <Link to="/register?next=/profile" className="text-[#22D3EE] hover:underline font-medium">
+                  Create a personal account
+                </Link>{' '}
+                to save profile changes and Academy milestones.
+              </div>
+            )}
+
             <div>
               <label htmlFor="prof-name" className="block text-xs text-[#94A3B8] mb-1">
                 Display Name
@@ -84,9 +97,10 @@ export default function ProfilePage() {
                 type="text"
                 required
                 minLength={2}
+                disabled={isDemo}
                 value={displayName}
                 onChange={(e) => setDisplayName(e.target.value)}
-                className="w-full px-3.5 py-2 rounded-lg border border-slate-700 bg-[#080D18] text-sm"
+                className="w-full px-3.5 py-2 rounded-lg border border-slate-700 bg-[#080D18] text-sm disabled:opacity-60"
               />
             </div>
 
@@ -97,15 +111,16 @@ export default function ProfilePage() {
               <input
                 id="prof-org"
                 type="text"
+                disabled={isDemo}
                 value={organization}
                 onChange={(e) => setOrganization(e.target.value)}
-                className="w-full px-3.5 py-2 rounded-lg border border-slate-700 bg-[#080D18] text-sm"
+                className="w-full px-3.5 py-2 rounded-lg border border-slate-700 bg-[#080D18] text-sm disabled:opacity-60"
               />
             </div>
 
             <button
               type="submit"
-              disabled={saving}
+              disabled={saving || isDemo}
               className="px-4 py-2 rounded-lg bg-[#3B82F6] text-xs font-medium text-white hover:bg-blue-500 disabled:opacity-60"
             >
               {saving ? 'Saving...' : 'Save Changes'}

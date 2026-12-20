@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react';
 import {
   Map as MapLibreMap,
   NavigationControl,
+  Popup,
   setWorkerUrl,
   type GeoJSONSource,
   type MapLayerMouseEvent,
@@ -73,10 +74,21 @@ function buildGraticuleGeoJson() {
   return { type: 'FeatureCollection' as const, features };
 }
 
+function hasValidCoords(item: ThreatIncident): boolean {
+  return (
+    typeof item.latitude === 'number' &&
+    typeof item.longitude === 'number' &&
+    Number.isFinite(item.latitude) &&
+    Number.isFinite(item.longitude) &&
+    Math.abs(item.latitude) <= 90 &&
+    Math.abs(item.longitude) <= 180
+  );
+}
+
 function buildIncidentGeoJson(incidents: ThreatIncident[]) {
   return {
     type: 'FeatureCollection' as const,
-    features: incidents.map((item) => ({
+    features: incidents.filter(hasValidCoords).map((item) => ({
       type: 'Feature' as const,
       properties: {
         id: item.id,
@@ -85,6 +97,7 @@ function buildIncidentGeoJson(incidents: ThreatIncident[]) {
         severity: item.severity,
         color: CATEGORY_COLOR_MAP[item.category]?.hex ?? '#3B82F6',
         strokeColor: LOCATION_CATEGORY_META[item.locationCategory ?? 'unknown']?.colorHex ?? '#94A3B8',
+        locationLabel: LOCATION_CATEGORY_META[item.locationCategory ?? 'unknown']?.shortLabel ?? 'Unknown',
         country: item.country,
         recordType: item.recordType,
       },
@@ -102,9 +115,14 @@ function buildConnectionGeoJson(incidents: ThreatIncident[]) {
     features: incidents
       .filter(
         (item) =>
+          hasValidCoords(item) &&
           item.recordType === 'Confirmed Source-Target' &&
           typeof item.sourceLat === 'number' &&
-          typeof item.sourceLng === 'number',
+          typeof item.sourceLng === 'number' &&
+          Number.isFinite(item.sourceLat) &&
+          Number.isFinite(item.sourceLng) &&
+          Math.abs(item.sourceLat) <= 90 &&
+          Math.abs(item.sourceLng) <= 180,
       )
       .map((item) => ({
         type: 'Feature' as const,
@@ -354,11 +372,40 @@ export function ThreatMapCanvas({
       }
     });
 
-    map.on('mouseenter', 'unclustered-point', () => {
+    const hoverPopup = new Popup({
+      closeButton: false,
+      closeOnClick: false,
+      offset: 12,
+      maxWidth: '280px',
+    });
+
+    map.on('mouseenter', 'unclustered-point', (e: MapLayerMouseEvent) => {
       map.getCanvas().style.cursor = 'pointer';
+      const feature = e.features?.[0];
+      if (!feature) return;
+      const props = feature.properties ?? {};
+      const geom = feature.geometry as { type: 'Point'; coordinates: [number, number] };
+
+      const wrap = document.createElement('div');
+      wrap.className = 'rounded bg-[#0D1525] border border-slate-700 px-2.5 py-2 text-[11px] text-[#F8FAFC] shadow-lg space-y-1';
+      const titleEl = document.createElement('div');
+      titleEl.className = 'font-semibold leading-snug';
+      titleEl.textContent = String(props.title ?? 'Threat record');
+      const metaEl = document.createElement('div');
+      metaEl.className = 'text-[#94A3B8]';
+      metaEl.textContent = `${String(props.category ?? '')} · ${String(props.severity ?? '')} · ${String(props.country ?? '')}`;
+      const locEl = document.createElement('div');
+      locEl.className = 'text-[10px] text-[#22D3EE]';
+      locEl.textContent = `Location type: ${String(props.locationLabel ?? 'Unknown')}`;
+      wrap.appendChild(titleEl);
+      wrap.appendChild(metaEl);
+      wrap.appendChild(locEl);
+
+      hoverPopup.setLngLat(geom.coordinates).setDOMContent(wrap).addTo(map);
     });
     map.on('mouseleave', 'unclustered-point', () => {
       map.getCanvas().style.cursor = '';
+      hoverPopup.remove();
     });
     map.on('mouseenter', 'clusters', () => {
       map.getCanvas().style.cursor = 'pointer';
@@ -370,6 +417,7 @@ export function ThreatMapCanvas({
     mapRef.current = map;
 
     return () => {
+      hoverPopup.remove();
       map.remove();
       mapRef.current = null;
     };
@@ -397,7 +445,7 @@ export function ThreatMapCanvas({
     const map = mapRef.current;
     if (!map || !selectedId) return;
     const target = incidents.find((i) => i.id === selectedId);
-    if (!target) return;
+    if (!target || !hasValidCoords(target)) return;
     map.easeTo({
       center: [target.longitude, target.latitude],
       zoom: Math.max(map.getZoom(), 3.2),
@@ -424,6 +472,9 @@ export function ThreatMapCanvas({
     map.flyTo({ center: [12, 20], zoom: 1.45, duration: 500 });
   }, [resetViewSignal]);
 
+  const validPlottedCount = incidents.filter(hasValidCoords).length;
+  const unplottedCount = incidents.length - validPlottedCount;
+
   return (
     <div
       className={`relative w-full ${heightClass ?? 'h-[420px] lg:h-[520px]'} rounded-xl border border-slate-800 bg-[#080D18] overflow-hidden`}
@@ -438,7 +489,10 @@ export function ThreatMapCanvas({
       <div className="absolute bottom-3 left-3 right-3 sm:right-auto sm:max-w-lg rounded-lg border border-slate-800/90 bg-[#0D1525]/95 backdrop-blur px-3 py-2.5 text-xs space-y-2">
         <div className="flex items-center justify-between gap-2">
           <span className="font-medium text-[#F8FAFC]">Threat Categories & Legend</span>
-          <span className="text-[11px] text-[#94A3B8] tabular-nums">{incidents.length} plotted</span>
+          <span className="text-[11px] text-[#94A3B8] tabular-nums">
+            {validPlottedCount} plotted
+            {unplottedCount > 0 ? ` (${unplottedCount} without coords)` : ''}
+          </span>
         </div>
         <div className="flex flex-wrap gap-1.5">
           {ALL_CATEGORIES.map((cat) => {

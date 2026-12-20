@@ -4,6 +4,7 @@ import { AppShell } from '../components/AppShell.tsx';
 import { useAuth } from '../context/AuthContext.tsx';
 import { useToast } from '../context/ToastContext.tsx';
 import { PHISHING_SCENARIOS } from '../data/academyData.ts';
+import { parseApiResponse } from '../utils/safeApi.ts';
 
 const FLAG_OPTIONS = [
   'Suspicious link',
@@ -42,19 +43,20 @@ export default function PhishingLabPage() {
         method: 'POST',
         body: JSON.stringify({ scenarioId: scenario.id, verdict }),
       });
-      const data = (await res.json()) as {
+      const parsed = await parseApiResponse<{
         correct?: boolean;
         explanation?: string;
         redFlags?: string[];
         savedToAccount?: boolean;
         error?: string;
-      };
-      if (!res.ok || typeof data.correct !== 'boolean') {
-        showToast(data.error || 'Could not evaluate classification.', 'error');
+      }>(res, 'Could not evaluate classification.');
+      if (!parsed.ok || typeof parsed.data.correct !== 'boolean') {
+        showToast(!parsed.ok ? parsed.error : 'Could not evaluate classification.', 'error');
         return;
       }
+      const data = parsed.data;
       setFeedback({
-        correct: data.correct,
+        correct: Boolean(data.correct),
         explanation: data.explanation ?? scenario.explanation,
         redFlags: data.redFlags ?? scenario.redFlags,
         savedToAccount: Boolean(data.savedToAccount),

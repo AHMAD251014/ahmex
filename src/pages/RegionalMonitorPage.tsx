@@ -20,6 +20,10 @@ import { SourceHealthIndicator } from '../components/SourceHealthBadge.tsx';
 import { CATEGORY_COLOR_MAP, SeverityLabel } from '../components/SeverityText.tsx';
 import { useAuth } from '../context/AuthContext.tsx';
 import { useToast } from '../context/ToastContext.tsx';
+import { getDemoThreatIncidents } from '../data/demoThreats.ts';
+import { buildRegionalComparison, incidentMatchesFocusCountry } from '../utils/regionalIntel.ts';
+import { isBackendUnavailableError, readApiJson, tryReadApiJson } from '../utils/safeApi.ts';
+import { filterThreatIncidents } from '../utils/threatFilter.ts';
 import { safeExternalUrl } from '../utils/urlSafety.ts';
 import type {
   FocusCountryCode,
@@ -63,7 +67,7 @@ const SOURCES: ThreatSourceName[] = [
 ];
 
 export default function RegionalMonitorPage() {
-  const { isAuthenticated, authFetch } = useAuth();
+  const { isAuthenticated, isDemo, authFetch } = useAuth();
   const { showToast } = useToast();
 
   const [countries, setCountries] = useState<RegionalCountrySummary[]>([]);
@@ -76,7 +80,12 @@ export default function RegionalMonitorPage() {
 
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [syncResult, setSyncResult] = useState<{
+    tone: 'success' | 'warning' | 'info' | 'error';
+    message: string;
+  } | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [usingOfflineFallback, setUsingOfflineFallback] = useState(false);
 
   const [focusCountry, setFocusCountry] = useState<FocusCountryCode | 'GLOBAL'>('GLOBAL');
   const [selectedCategories, setSelectedCategories] = useState<ThreatCategory[]>([]);
@@ -89,6 +98,7 @@ export default function RegionalMonitorPage() {
   const [resetViewSignal, setResetViewSignal] = useState(0);
 
   const lastKnownRunRef = useRef<string>('');
+  const syncingRef = useRef(false);
 
   const buildQueryString = useCallback(() => {
     const params = new URLSearchParams();
@@ -111,33 +121,93 @@ export default function RegionalMonitorPage() {
         fetch(`/api/threats/regional?${qs}`),
         fetch('/api/threats?timePeriod=90d'),
       ]);
-      if (!regRes.ok) throw new Error('Unable to load regional monitoring data.');
-      const regData = (await regRes.json()) as {
+      const regData = await readApiJson<{
         countries: RegionalCountrySummary[];
         focusIncidents: ThreatIncident[];
         comparison: RegionalComparisonData;
         syncLogs: ThreatSyncLog[];
         ingestionMeta: ThreatIngestionMeta;
         lastSyncedAt: string;
-      };
+      }>(regRes, 'Unable to load regional monitoring data.');
       setCountries(regData.countries ?? []);
       setFocusIncidents(regData.focusIncidents ?? []);
       setComparison(regData.comparison ?? null);
       setSyncLogs(regData.syncLogs ?? []);
       setMeta(regData.ingestionMeta ?? null);
       setLastSyncedAt(regData.lastSyncedAt ?? '');
+      setUsingOfflineFallback(false);
       lastKnownRunRef.current = regData.ingestionMeta?.lastPipelineRunAt ?? '';
 
       if (globalRes.ok) {
-        const gData = (await globalRes.json()) as { totalUnfiltered?: number };
-        setAllGlobalCount(gData.totalUnfiltered ?? 0);
+        const gData = await tryReadApiJson<{ totalUnfiltered?: number }>(globalRes);
+        if (gData && typeof gData.totalUnfiltered === 'number') {
+          setAllGlobalCount(gData.totalUnfiltered);
+        }
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Network error loading regional threat intelligence.');
+      if (isBackendUnavailableError(err)) {
+        const allDemo = getDemoThreatIncidents();
+        const filteredDemo = filterThreatIncidents(allDemo, {
+          search: '',
+          categories: selectedCategories,
+          severities: selectedSeverity ? [selectedSeverity as ThreatSeverity] : [],
+          regions: [],
+          countries: focusCountry === 'GLOBAL' ? [] : [focusCountry],
+          sources: selectedSource ? [selectedSource as ThreatSourceName] : [],
+          statuses: selectedStatus ? [selectedStatus as VerificationStatus] : [],
+          timePeriod,
+          sortBy: 'latest',
+        }).filter((item) =>
+          dataMode === 'live' ? item.dataMode === 'live' : dataMode === 'demonstration' ? item.dataMode !== 'live' : true,
+        );
+        const demoSyncLogs: ThreatSyncLog[] = [
+          {
+            id: 'offline-regional-demo',
+            provider: 'AHMEX Advisory',
+            status: 'unavailable',
+            dataMode: 'demonstration',
+            healthState: 'OFFLINE',
+            configured: false,
+            scope: 'Global',
+            recordsProcessed: allDemo.length,
+            syncedAt: new Date().toISOString(),
+            message: 'Regional API backend (/api/threats/regional) unavailable on this host. Showing demonstration data.',
+          },
+        ];
+        const comp = buildRegionalComparison(filteredDemo, demoSyncLogs);
+        setCountries(comp.countries);
+        setFocusIncidents(
+          filteredDemo.filter((i) =>
+            focusCountry === 'GLOBAL'
+              ? incidentMatchesFocusCountry(i, 'PK') ||
+                incidentMatchesFocusCountry(i, 'IN') ||
+                incidentMatchesFocusCountry(i, 'IL')
+              : incidentMatchesFocusCountry(i, focusCountry),
+          ),
+        );
+        setComparison(comp);
+        setSyncLogs(demoSyncLogs);
+        setAllGlobalCount(allDemo.length);
+        setMeta(null);
+        setLastSyncedAt('');
+        setUsingOfflineFallback(true);
+        setError(null);
+      } else {
+        setError(err instanceof Error ? err.message : 'Network error loading regional threat intelligence.');
+      }
     } finally {
       setLoading(false);
     }
-  }, [buildQueryString]);
+  }, [
+    buildQueryString,
+    focusCountry,
+    selectedCategories,
+    selectedSeverity,
+    selectedSource,
+    selectedStatus,
+    timePeriod,
+    dataMode,
+  ]);
 
   useEffect(() => {
     void loadRegionalData(false);
@@ -145,12 +215,13 @@ export default function RegionalMonitorPage() {
 
   // Lightweight polling to detect newly completed background server ingestion without refetching upstream feeds
   useEffect(() => {
+    if (usingOfflineFallback) return;
     const timer = setInterval(async () => {
       try {
         const res = await fetch('/api/threats/health');
         if (!res.ok) return;
-        const data = (await res.json()) as { ingestionMeta?: ThreatIngestionMeta };
-        const runAt = data.ingestionMeta?.lastPipelineRunAt;
+        const data = await tryReadApiJson<{ ingestionMeta?: ThreatIngestionMeta }>(res);
+        const runAt = data?.ingestionMeta?.lastPipelineRunAt;
         if (runAt && lastKnownRunRef.current && runAt !== lastKnownRunRef.current) {
           await loadRegionalData(true);
           showToast('New background threat intelligence ingested.', 'info');
@@ -160,23 +231,68 @@ export default function RegionalMonitorPage() {
       }
     }, 60_000);
     return () => clearInterval(timer);
-  }, [loadRegionalData, showToast]);
+  }, [loadRegionalData, showToast, usingOfflineFallback]);
 
   const handleManualSync = async () => {
+    if (syncingRef.current || refreshing) return;
+    syncingRef.current = true;
     setRefreshing(true);
+    setSyncResult(null);
     try {
-      const res = isAuthenticated
+      const canPrivilegedSync = isAuthenticated && !isDemo;
+      const res = canPrivilegedSync
         ? await authFetch('/api/threats/sync', { method: 'POST' })
         : await fetch('/api/threats?refresh=true');
-      if (!res.ok) {
-        const body = (await res.json().catch(() => ({}))) as { error?: string };
-        throw new Error(body.error || 'Sync failed.');
-      }
+      const data = await readApiJson<{
+        error?: string;
+        ingestionMeta?: ThreatIngestionMeta;
+        syncSummary?: {
+          cooldownSkipped?: boolean;
+          cooldownRemainingSeconds?: number;
+          succeededSources?: number;
+          failedSources?: number;
+          totalNew?: number;
+          totalUpdated?: number;
+          rejectedRecords?: number;
+          lastSyncedAt?: string;
+        };
+      }>(res, 'Sync failed.');
       await loadRegionalData(true);
-      showToast('Source synchronization completed.', 'success');
+
+      const summary = data.syncSummary;
+      const metaOut = data.ingestionMeta;
+      const cooldownSkipped = Boolean(summary?.cooldownSkipped ?? metaOut?.cooldownSkipped);
+      const waitSec = summary?.cooldownRemainingSeconds ?? metaOut?.cooldownRemainingSeconds ?? 0;
+      const succeeded = summary?.succeededSources ?? metaOut?.succeededSources ?? 0;
+      const failed = summary?.failedSources ?? metaOut?.totalFailedSources ?? 0;
+      const totalNew = summary?.totalNew ?? metaOut?.totalNew ?? 0;
+      const totalUpdated = summary?.totalUpdated ?? metaOut?.totalUpdated ?? 0;
+      const rejected = summary?.rejectedRecords ?? metaOut?.rejectedRecords ?? 0;
+      const modeSuffix = isDemo ? ' (public refresh — Demo Mode)' : '';
+
+      if (cooldownSkipped) {
+        const msg = `Sync skipped — cooldown active (${waitSec}s remaining). Showing cached intelligence${modeSuffix}.`;
+        setSyncResult({ tone: 'info', message: msg });
+        showToast(msg, 'info');
+      } else if (failed > 0 && succeeded > 0) {
+        const msg = `Partial sync complete${modeSuffix}: ${succeeded} sources live, ${failed} unavailable/timed out (${totalNew} new, ${totalUpdated} updated${rejected > 0 ? `, ${rejected} rejected` : ''}).`;
+        setSyncResult({ tone: 'warning', message: msg });
+        showToast('Partial sync complete — some sources unavailable.', 'info');
+      } else if (failed > 0 && succeeded === 0) {
+        const msg = `Sync failed${modeSuffix}: all ${failed} sources failed or were unreachable. Cached records retained.`;
+        setSyncResult({ tone: 'error', message: msg });
+        showToast(msg, 'error');
+      } else {
+        const msg = `Sync succeeded${modeSuffix}: ${succeeded} sources checked (${totalNew} new, ${totalUpdated} updated${rejected > 0 ? `, ${rejected} rejected` : ''}).`;
+        setSyncResult({ tone: 'success', message: msg });
+        showToast('Source synchronization completed.', 'success');
+      }
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Unable to refresh sources.', 'error');
+      const msg = err instanceof Error ? err.message : 'Unable to refresh sources.';
+      setSyncResult({ tone: 'error', message: `Sync error: ${msg}` });
+      showToast(msg, 'error');
     } finally {
+      syncingRef.current = false;
       setRefreshing(false);
     }
   };
@@ -198,7 +314,15 @@ export default function RegionalMonitorPage() {
   };
 
   const stateCounts = useMemo(() => {
-    const counts = { LIVE: 0, RECENT: 0, STALE: 0, OFFLINE: 0, UNVERIFIED: 0 };
+    const counts = {
+      LIVE: 0,
+      RECENT: 0,
+      STALE: 0,
+      OFFLINE: 0,
+      'NO MATCH': 0,
+      'NOT CONFIGURED': 0,
+      UNVERIFIED: 0,
+    };
     for (const log of syncLogs) {
       const st = log.healthState ?? 'UNVERIFIED';
       counts[st] = (counts[st] ?? 0) + 1;
@@ -237,6 +361,10 @@ export default function RegionalMonitorPage() {
               <span className="text-[#22D3EE]">RECENT: {stateCounts.RECENT}</span>
               <span className="text-[#F59E0B]">STALE: {stateCounts.STALE}</span>
               <span className="text-[#EF4444]">OFFLINE: {stateCounts.OFFLINE}</span>
+              {stateCounts['NO MATCH'] > 0 && <span className="text-[#CBD5E1]">NO MATCH: {stateCounts['NO MATCH']}</span>}
+              {stateCounts['NOT CONFIGURED'] > 0 && (
+                <span className="text-[#94A3B8]">NOT CONFIGURED: {stateCounts['NOT CONFIGURED']}</span>
+              )}
               <span>New: {meta?.totalNew ?? 0}</span>
               <span>Updated: {meta?.totalUpdated ?? 0}</span>
               <span>Failed: {meta?.totalFailedSources ?? 0}</span>
@@ -262,6 +390,30 @@ export default function RegionalMonitorPage() {
             </Link>
           </div>
         </section>
+
+        {syncResult && (
+          <div
+            role="status"
+            className={`rounded-lg border px-4 py-2.5 text-xs flex items-center justify-between gap-3 ${
+              syncResult.tone === 'success'
+                ? 'border-emerald-500/40 bg-emerald-950/25 text-emerald-100'
+                : syncResult.tone === 'warning'
+                  ? 'border-amber-500/40 bg-amber-950/25 text-amber-100'
+                  : syncResult.tone === 'error'
+                    ? 'border-red-500/40 bg-red-950/30 text-red-100'
+                    : 'border-cyan-500/35 bg-cyan-950/20 text-cyan-100'
+            }`}
+          >
+            <span>{syncResult.message}</span>
+            <button
+              type="button"
+              onClick={() => setSyncResult(null)}
+              className="text-[11px] opacity-80 hover:opacity-100 shrink-0"
+            >
+              Dismiss
+            </button>
+          </div>
+        )}
 
         {/* Disclaimer Notice */}
         <div className="rounded-lg border border-slate-800 bg-[#0D1525] px-4 py-2.5 text-xs text-[#94A3B8] flex items-start gap-2.5">
@@ -309,14 +461,14 @@ export default function RegionalMonitorPage() {
             </button>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3">
             <select
               aria-label="Filter by threat category"
               value={selectedCategories[0] ?? ''}
               onChange={(e) => setSelectedCategories(e.target.value ? [e.target.value as ThreatCategory] : [])}
               className="px-3 py-2 rounded-lg border border-slate-700 bg-[#080D18] text-xs text-[#F8FAFC]"
             >
-              <option value="">All Threat Categories</option>
+              <option value="">All Categories</option>
               {CATEGORIES.map((c) => (
                 <option key={c} value={c}>
                   {c}
@@ -365,33 +517,51 @@ export default function RegionalMonitorPage() {
               ))}
             </select>
 
-            <div className="flex items-center gap-2">
-              <select
-                aria-label="Filter by verification status"
-                value={selectedStatus}
-                onChange={(e) => setSelectedStatus(e.target.value)}
-                className="flex-1 min-w-0 px-2.5 py-2 rounded-lg border border-slate-700 bg-[#080D18] text-xs text-[#F8FAFC]"
-              >
-                <option value="">All Statuses</option>
-                {STATUSES.map((st) => (
-                  <option key={st} value={st}>
-                    {st}
-                  </option>
-                ))}
-              </select>
-              <select
-                aria-label="Filter by data mode"
-                value={dataMode}
-                onChange={(e) => setDataMode(e.target.value as typeof dataMode)}
-                className="px-2 py-2 rounded-lg border border-slate-700 bg-[#080D18] text-xs text-[#F8FAFC]"
-              >
-                <option value="all">All</option>
-                <option value="live">Live</option>
-                <option value="demonstration">Demo</option>
-              </select>
-            </div>
+            <select
+              aria-label="Filter by verification status"
+              value={selectedStatus}
+              onChange={(e) => setSelectedStatus(e.target.value)}
+              className="px-3 py-2 rounded-lg border border-slate-700 bg-[#080D18] text-xs text-[#F8FAFC]"
+            >
+              <option value="">All Statuses</option>
+              {STATUSES.map((st) => (
+                <option key={st} value={st}>
+                  {st}
+                </option>
+              ))}
+            </select>
+
+            <select
+              aria-label="Filter by data mode"
+              value={dataMode}
+              onChange={(e) => setDataMode(e.target.value as typeof dataMode)}
+              className="px-3 py-2 rounded-lg border border-slate-700 bg-[#080D18] text-xs text-[#F8FAFC]"
+            >
+              <option value="all">All Data</option>
+              <option value="live">Live Only</option>
+              <option value="demonstration">Demo Only</option>
+            </select>
           </div>
         </section>
+
+        {usingOfflineFallback && (
+          <div
+            role="status"
+            className="rounded-xl border border-amber-500/40 bg-amber-950/25 px-4 py-3 text-xs text-amber-100 flex flex-wrap items-center justify-between gap-3"
+          >
+            <span>
+              Regional API backend is unavailable on this host — displaying labeled demonstration records. Run{' '}
+              <span className="font-mono">npm start</span> for live regional feeds.
+            </span>
+            <button
+              type="button"
+              onClick={() => void loadRegionalData(false)}
+              className="px-3 py-1.5 rounded-lg border border-amber-400/50 bg-amber-500/15 font-medium text-amber-100 hover:bg-amber-500/25 shrink-0"
+            >
+              Retry Live API
+            </button>
+          </div>
+        )}
 
         {error && (
           <div className="rounded-xl border border-red-500/40 bg-red-950/30 p-4 text-sm text-red-200 flex items-center justify-between gap-4">
@@ -499,8 +669,12 @@ export default function RegionalMonitorPage() {
                     {/* Recent Records List */}
                     <div className="flex-1 divide-y divide-slate-800/70 max-h-80 overflow-y-auto">
                       {country.recentIncidents.length === 0 ? (
-                        <div className="p-6 text-center text-xs text-[#94A3B8]">
-                          No verified or OSINT records currently match the active filters for {country.name}.
+                        <div className="p-6 text-center text-xs text-[#94A3B8] space-y-1">
+                          <p className="font-medium text-[#CBD5E1]">NO MATCH in retrieved dataset</p>
+                          <p>
+                            No records from currently reachable sources match the active filters for {country.name}.
+                            This does NOT prove zero cyberattacks occurred.
+                          </p>
                         </div>
                       ) : (
                         country.recentIncidents.map((inc) => (

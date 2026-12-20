@@ -11,7 +11,7 @@ import {
   YAxis,
 } from 'recharts';
 import { Link } from 'react-router-dom';
-import { Crosshair, Filter, Radar, RefreshCw, RotateCcw, Search } from 'lucide-react';
+import { Crosshair, Filter, Radar, RefreshCw, RotateCcw, Search, X } from 'lucide-react';
 import { AppShell } from '../components/AppShell.tsx';
 import { ThreatMapCanvas } from '../components/ThreatMapCanvas.tsx';
 import { IncidentDetailDrawer } from '../components/IncidentDetailDrawer.tsx';
@@ -19,6 +19,8 @@ import { SourceHealthIndicator } from '../components/SourceHealthBadge.tsx';
 import { CATEGORY_COLOR_MAP, SeverityLabel } from '../components/SeverityText.tsx';
 import { useAuth } from '../context/AuthContext.tsx';
 import { useToast } from '../context/ToastContext.tsx';
+import { getDemoThreatIncidents } from '../data/demoThreats.ts';
+import { isBackendUnavailableError, readApiJson } from '../utils/safeApi.ts';
 import { computeThreatStatistics, filterThreatIncidents } from '../utils/threatFilter.ts';
 import type {
   FocusCountryCode,
@@ -86,6 +88,7 @@ export default function ThreatMapPage() {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [usingOfflineFallback, setUsingOfflineFallback] = useState(false);
   const [filters, setFilters] = useState<ThreatFilterState>(INITIAL_FILTERS);
   const [dataModeFilter, setDataModeFilter] = useState<'all' | 'live' | 'demonstration'>('all');
   const [selectedIncident, setSelectedIncident] = useState<ThreatIncident | null>(null);
@@ -93,30 +96,59 @@ export default function ThreatMapPage() {
   const [focusCountry, setFocusCountry] = useState<FocusCountryCode | 'GLOBAL'>('GLOBAL');
   const [resetViewSignal, setResetViewSignal] = useState(0);
 
+  const buildFallbackSyncLogs = (count: number): ThreatSyncLog[] => [
+    {
+      id: 'offline-demo-fallback',
+      provider: 'AHMEX Advisory',
+      status: 'unavailable',
+      dataMode: 'demonstration',
+      healthState: 'UNVERIFIED',
+      configured: false,
+      scope: 'Global',
+      recordsProcessed: count,
+      syncedAt: new Date().toISOString(),
+      message:
+        'Live API backend (/api/threats) is unavailable on this host. Showing labeled demonstration records so map, filters, and charts remain interactive.',
+    },
+  ];
+
   const fetchThreats = async (force = false) => {
     if (force) setRefreshing(true);
     else setLoading(true);
     setError(null);
     try {
       const res = await fetch(`/api/threats${force ? '?refresh=true' : ''}`);
-      const data = (await res.json()) as {
+      const data = await readApiJson<{
         incidents?: ThreatIncident[];
         syncLogs?: ThreatSyncLog[];
         ingestionMeta?: ThreatIngestionMeta;
         lastSyncedAt?: string;
         error?: string;
-      };
-      if (!res.ok) throw new Error(data.error || 'Failed to load threat intelligence.');
-      setIncidents(data.incidents ?? []);
+      }>(res, 'Failed to load threat intelligence.');
+      const incoming = data.incidents ?? [];
+      setIncidents(incoming);
       setSyncLogs(data.syncLogs ?? []);
       setLastSyncedAt(data.lastSyncedAt ?? new Date().toISOString());
+      setUsingOfflineFallback(false);
       if (force) {
-        showToast(`Feeds refreshed (${(data.incidents ?? []).length} records).`, 'success');
+        showToast(`Feeds refreshed (${incoming.length} live & public records).`, 'success');
       }
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Unable to connect to threat intelligence service.';
-      setError(msg);
-      if (force) showToast(msg, 'error');
+      if (isBackendUnavailableError(err)) {
+        const fallback = getDemoThreatIncidents();
+        setIncidents(fallback);
+        setSyncLogs(buildFallbackSyncLogs(fallback.length));
+        setLastSyncedAt('');
+        setUsingOfflineFallback(true);
+        setError(null);
+        if (force) {
+          showToast('Live API unavailable on this host; showing labeled demonstration records.', 'info');
+        }
+      } else {
+        setError(msg);
+        if (force) showToast(msg, 'error');
+      }
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -141,10 +173,102 @@ export default function ThreatMapPage() {
     return base;
   }, [incidents, filters, dataModeFilter, timelineDaysLimit]);
 
+  const liveVisibleCount = useMemo(
+    () => filteredIncidents.filter((item) => item.dataMode === 'live').length,
+    [filteredIncidents],
+  );
+
   const demoVisibleCount = useMemo(
     () => filteredIncidents.filter((item) => item.dataMode !== 'live').length,
     [filteredIncidents],
   );
+
+  const highVisibleCount = useMemo(
+    () => filteredIncidents.filter((item) => item.severity === 'High').length,
+    [filteredIncidents],
+  );
+
+  const activeFilterChips = useMemo(() => {
+    const chips: Array<{ key: string; label: string; onClear: () => void }> = [];
+    if (filters.search.trim()) {
+      chips.push({
+        key: 'search',
+        label: `Search: "${filters.search.trim()}"`,
+        onClear: () => setFilters((f) => ({ ...f, search: '' })),
+      });
+    }
+    for (const sev of filters.severities) {
+      chips.push({
+        key: `sev-${sev}`,
+        label: `Severity: ${sev}`,
+        onClear: () => setFilters((f) => ({ ...f, severities: f.severities.filter((s) => s !== sev) })),
+      });
+    }
+    for (const cat of filters.categories) {
+      chips.push({
+        key: `cat-${cat}`,
+        label: cat,
+        onClear: () => setFilters((f) => ({ ...f, categories: f.categories.filter((c) => c !== cat) })),
+      });
+    }
+    for (const reg of filters.regions) {
+      chips.push({
+        key: `reg-${reg}`,
+        label: `Region: ${reg}`,
+        onClear: () => setFilters((f) => ({ ...f, regions: f.regions.filter((r) => r !== reg) })),
+      });
+    }
+    if (focusCountry !== 'GLOBAL') {
+      chips.push({
+        key: `focus-${focusCountry}`,
+        label: `Focus: ${focusCountry}`,
+        onClear: () => applyFocusCountry('GLOBAL'),
+      });
+    }
+    for (const src of filters.sources) {
+      chips.push({
+        key: `src-${src}`,
+        label: `Source: ${src}`,
+        onClear: () => setFilters((f) => ({ ...f, sources: f.sources.filter((s) => s !== src) })),
+      });
+    }
+    for (const st of filters.statuses) {
+      chips.push({
+        key: `st-${st}`,
+        label: `Status: ${st}`,
+        onClear: () => setFilters((f) => ({ ...f, statuses: f.statuses.filter((s) => s !== st) })),
+      });
+    }
+    if (filters.locationCategories && filters.locationCategories.length > 0) {
+      chips.push({
+        key: 'loc-type',
+        label: `Location: ${filters.locationCategories[0].replace(/_/g, ' ')}`,
+        onClear: () => setFilters((f) => ({ ...f, locationCategories: [] })),
+      });
+    }
+    if (dataModeFilter !== 'all') {
+      chips.push({
+        key: 'data-mode',
+        label: dataModeFilter === 'live' ? 'Live Only' : 'Demo Only',
+        onClear: () => setDataModeFilter('all'),
+      });
+    }
+    if (filters.timePeriod !== '90d') {
+      chips.push({
+        key: 'period',
+        label: `Period: ${filters.timePeriod}`,
+        onClear: () => setFilters((f) => ({ ...f, timePeriod: '90d', customStart: undefined, customEnd: undefined })),
+      });
+    }
+    if (timelineDaysLimit < 90) {
+      chips.push({
+        key: 'timeline',
+        label: `Window: ${timelineDaysLimit}d`,
+        onClear: () => setTimelineDaysLimit(90),
+      });
+    }
+    return chips;
+  }, [filters, focusCountry, dataModeFilter, timelineDaysLimit]);
 
   const stats = useMemo(() => computeThreatStatistics(filteredIncidents), [filteredIncidents]);
 
@@ -175,32 +299,64 @@ export default function ThreatMapPage() {
       breadcrumbs={[{ label: 'Dashboard', to: '/dashboard' }, { label: 'ThreatMap' }]}
     >
       <div className="space-y-6">
-        {preferences.showDemoBanner && demoVisibleCount > 0 && (
-          <div className="rounded-lg border border-amber-500/30 bg-amber-950/20 px-4 py-2.5 text-xs text-amber-200 flex flex-wrap items-center justify-between gap-2">
-            <span>
-              Showing {demoVisibleCount} labeled demonstration record(s) alongside live public feeds because optional
-              external API keys are not configured.
-            </span>
+        {usingOfflineFallback ? (
+          <div
+            role="status"
+            className="rounded-xl border border-amber-500/40 bg-amber-950/25 px-4 py-3 text-xs text-amber-100 flex flex-wrap items-center justify-between gap-3"
+          >
+            <div className="space-y-0.5 min-w-0">
+              <p className="font-medium text-amber-200">
+                Live API backend is unavailable on this host — displaying labeled demonstration records
+              </p>
+              <p className="text-amber-200/80">
+                Run the Node.js server (<span className="font-mono">npm run build && npm start</span>) to connect live
+                public feeds. None of the demonstration items below are live attacks.
+              </p>
+            </div>
             <button
               type="button"
-              onClick={() => setDataModeFilter('live')}
-              className="text-[#22D3EE] hover:underline whitespace-nowrap"
+              onClick={() => void fetchThreats(false)}
+              disabled={loading || refreshing}
+              className="px-3 py-1.5 rounded-lg border border-amber-400/50 bg-amber-500/15 text-xs font-medium text-amber-100 hover:bg-amber-500/25 disabled:opacity-50 whitespace-nowrap"
             >
-              Show Live Only
+              Retry Live API
             </button>
           </div>
+        ) : (
+          preferences.showDemoBanner &&
+          demoVisibleCount > 0 && (
+            <div className="rounded-lg border border-amber-500/30 bg-amber-950/20 px-4 py-2.5 text-xs text-amber-200 flex flex-wrap items-center justify-between gap-2">
+              <span>
+                Showing {demoVisibleCount} labeled demonstration record(s) alongside {liveVisibleCount} live feed
+                record(s).
+              </span>
+              <button
+                type="button"
+                onClick={() => setDataModeFilter('live')}
+                className="text-[#22D3EE] hover:underline whitespace-nowrap"
+              >
+                Show Live Only
+              </button>
+            </div>
+          )
         )}
         {/* Top Metrics Strip */}
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
           <div className="rounded-xl border border-slate-800 bg-[#111C2E] p-4">
             <p className="text-xs text-[#94A3B8]">Records in Selection</p>
             <p className="font-mono text-2xl font-bold text-[#F8FAFC] mt-1 tabular-nums">{stats.totalInPeriod}</p>
-            <p className="text-[11px] text-[#94A3B8] mt-1">Filtered feed scope</p>
+            <p className="text-[11px] text-[#94A3B8] mt-1 tabular-nums">
+              {incidents.length > 0 && stats.totalInPeriod !== incidents.length
+                ? `Filtered from ${incidents.length} total`
+                : `${liveVisibleCount} live · ${demoVisibleCount} demo`}
+            </p>
           </div>
           <div className="rounded-xl border border-slate-800 bg-[#111C2E] p-4">
             <p className="text-xs text-[#94A3B8]">Critical Severity</p>
             <p className="font-mono text-2xl font-bold text-[#EF4444] mt-1 tabular-nums">{stats.criticalCount}</p>
-            <p className="text-[11px] text-[#94A3B8] mt-1">Highest urgency items</p>
+            <p className="text-[11px] text-[#94A3B8] mt-1">
+              {highVisibleCount > 0 ? `${highVisibleCount} High severity in scope` : 'Highest urgency items'}
+            </p>
           </div>
           <div className="rounded-xl border border-slate-800 bg-[#111C2E] p-4">
             <p className="text-xs text-[#94A3B8]">Top Category</p>
@@ -223,9 +379,19 @@ export default function ThreatMapPage() {
         {/* Filter Bar */}
         <section aria-label="Global Threat Filters" className="rounded-xl border border-slate-800 bg-[#111C2E] p-4 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-2 text-sm font-medium text-[#F8FAFC]">
+            <div className="flex flex-wrap items-center gap-2 text-sm font-medium text-[#F8FAFC]">
               <Filter className="w-4 h-4 text-[#22D3EE]" />
               <span>Filter Intelligence</span>
+              {activeFilterChips.length > 0 && (
+                <span className="font-mono text-[11px] px-2 py-0.5 rounded bg-[#3B82F6]/20 text-[#22D3EE] tabular-nums">
+                  {activeFilterChips.length} active
+                </span>
+              )}
+              {lastSyncedAt && !usingOfflineFallback && (
+                <span className="text-[11px] font-normal font-mono text-[#94A3B8] tabular-nums">
+                  · Synced {new Date(lastSyncedAt).toLocaleTimeString()}
+                </span>
+              )}
             </div>
             <div className="flex flex-wrap items-center gap-2">
               <div className="flex items-center gap-1 mr-1">
@@ -502,6 +668,22 @@ export default function ThreatMapPage() {
               </div>
             </div>
           </div>
+          {activeFilterChips.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-slate-800/60">
+              <span className="text-[11px] text-[#94A3B8] mr-1">Active:</span>
+              {activeFilterChips.map((chip) => (
+                <button
+                  key={chip.key}
+                  type="button"
+                  onClick={chip.onClear}
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-cyan-500/30 bg-cyan-950/30 text-[11px] text-[#22D3EE] hover:border-cyan-400"
+                >
+                  <span>{chip.label}</span>
+                  <X className="w-3 h-3" />
+                </button>
+              ))}
+            </div>
+          )}
         </section>
 
         {error && (
@@ -509,8 +691,8 @@ export default function ThreatMapPage() {
             <span>{error}</span>
             <button
               type="button"
-              onClick={() => void fetchThreats(true)}
-              className="px-3 py-1.5 rounded bg-red-600 text-xs font-medium text-white"
+              onClick={() => void fetchThreats(false)}
+              className="px-3 py-1.5 rounded bg-red-600 text-xs font-medium text-white hover:bg-red-500 shrink-0"
             >
               Retry
             </button>
@@ -558,10 +740,10 @@ export default function ThreatMapPage() {
           {/* Live Threat Intelligence Feed Sidebar */}
           <aside className="xl:col-span-4 rounded-xl border border-slate-800 bg-[#111C2E] flex flex-col h-[580px]">
             <div className="px-4 py-3.5 border-b border-slate-800 flex items-center justify-between gap-2">
-              <div>
+              <div className="min-w-0">
                 <h2 className="font-display text-sm font-semibold text-[#F8FAFC]">Intelligence Feed</h2>
-                <p className="text-[11px] text-[#94A3B8] tabular-nums">
-                  {filteredIncidents.length} matching records
+                <p className="text-[11px] text-[#94A3B8] tabular-nums whitespace-nowrap">
+                  {filteredIncidents.length} shown · {liveVisibleCount} live, {demoVisibleCount} demo
                 </p>
               </div>
               <select

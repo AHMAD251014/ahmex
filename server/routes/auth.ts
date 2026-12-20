@@ -3,9 +3,15 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { hashPassword, loadDb, saveDb, verifyPassword } from '../db/store.ts';
 import {
+  DEMO_WORKSPACE_EMAIL,
+  DEMO_WORKSPACE_ID,
   attachOptionalUser,
   clearSessionCookie,
+  extractRequestToken,
+  isDemoAccount,
   requireAuth,
+  requireNonDemo,
+  revokeAuthToken,
   setSessionCookie,
   signAuthToken,
   toPublicUser,
@@ -121,26 +127,26 @@ router.post('/login', authLimiter, (req, res) => {
 // Sandboxed Demo Workspace session without hardcoded passwords in code
 router.post('/demo-workspace', authLimiter, (req, res) => {
   const db = loadDb();
-  const demoEmail = 'demo-workspace@ahmex.local';
-  let user = db.users.find((u) => u.email === demoEmail);
+  let user = db.users.find((u) => u.email.toLowerCase() === DEMO_WORKSPACE_EMAIL);
   if (!user) {
     user = {
-      id: 'demo-workspace-user',
+      id: DEMO_WORKSPACE_ID,
       displayName: 'Demo Workspace Analyst',
-      email: demoEmail,
+      email: DEMO_WORKSPACE_EMAIL,
       passwordHash: hashPassword(crypto.randomBytes(24).toString('hex')),
       role: 'member',
-      organization: 'AHMEX Evaluation Sandbox',
+      organization: 'AHMEX Read-Only Evaluation Sandbox',
       createdAt: new Date().toISOString(),
     };
     db.users.push(user);
     saveDb(db);
   }
 
-  const token = signAuthToken({ sub: user.id, email: user.email, role: user.role });
+  const token = signAuthToken({ sub: user.id, email: user.email, role: user.role }, 60 * 60 * 4);
   setSessionCookie(req, res, token);
   res.json({
     token,
+    isDemo: true,
     user: toPublicUser(user),
   });
 });
@@ -194,11 +200,12 @@ router.get('/session', attachOptionalUser, (req: AuthenticatedRequest, res) => {
 });
 
 router.post('/logout', (req, res) => {
+  revokeAuthToken(extractRequestToken(req));
   clearSessionCookie(req, res);
   res.json({ ok: true });
 });
 
-router.post('/change-password', authLimiter, requireAuth, (req: AuthenticatedRequest, res) => {
+router.post('/change-password', authLimiter, requireAuth, requireNonDemo, (req: AuthenticatedRequest, res) => {
   const parsed = ChangePasswordSchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Invalid password change request.' });
@@ -210,8 +217,8 @@ router.post('/change-password', authLimiter, requireAuth, (req: AuthenticatedReq
     res.status(404).json({ error: 'Account not found.' });
     return;
   }
-  if (user.email === 'demo-workspace@ahmex.local') {
-    res.status(400).json({ error: 'Password changes are disabled for the shared Demo Workspace account.' });
+  if (isDemoAccount(user)) {
+    res.status(403).json({ error: 'Password changes are disabled for the shared Demo Workspace account.' });
     return;
   }
   if (!verifyPassword(parsed.data.currentPassword, user.passwordHash)) {
@@ -229,7 +236,7 @@ profileRouter.get('/', requireAuth, (req: AuthenticatedRequest, res) => {
   res.json({ user: req.user });
 });
 
-profileRouter.patch('/', requireAuth, (req: AuthenticatedRequest, res) => {
+profileRouter.patch('/', requireAuth, requireNonDemo, (req: AuthenticatedRequest, res) => {
   const parsed = ProfilePatchSchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Invalid profile update.' });

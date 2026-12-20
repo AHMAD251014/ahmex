@@ -5,6 +5,7 @@ import type { ThreatIncident } from '../types/ahmex.ts';
 import { CATEGORY_COLOR_MAP, SeverityLabel } from './SeverityText.tsx';
 import { useAuth } from '../context/AuthContext.tsx';
 import { safeExternalUrl } from '../utils/urlSafety.ts';
+import { parseApiResponse } from '../utils/safeApi.ts';
 import { LOCATION_CATEGORY_META } from '../utils/regionalIntel.ts';
 
 export function IncidentDetailDrawer({
@@ -48,12 +49,21 @@ export function IncidentDetailDrawer({
           potentialImpact: incident.potentialImpact,
         }),
       });
-      const data = (await res.json()) as {
+      const parsed = await parseApiResponse<{
         explanation?: string;
         aiAvailable?: boolean;
         notice?: string;
         error?: string;
-      };
+      }>(res, 'Unable to generate explanation.');
+      if (!parsed.ok) {
+        setAiOutput({
+          text: parsed.error,
+          aiAvailable: false,
+          forId: incident.id,
+        });
+        return;
+      }
+      const data = parsed.data;
       setAiOutput({
         text: data.explanation || data.error || 'Unable to generate explanation.',
         aiAvailable: Boolean(data.aiAvailable),

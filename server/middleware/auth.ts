@@ -11,6 +11,29 @@ function getSessionSecret(): string {
     : EPHEMERAL_SECRET;
 }
 
+export const DEMO_WORKSPACE_EMAIL = 'demo-workspace@ahmex.local';
+export const DEMO_WORKSPACE_ID = 'demo-workspace-user';
+
+const revokedTokens = new Map<string, number>();
+
+function hashTokenForRevocation(token: string): string {
+  return crypto.createHash('sha256').update(token).digest('hex');
+}
+
+function pruneRevokedTokens(): void {
+  const nowSec = Math.floor(Date.now() / 1000);
+  for (const [hash, exp] of revokedTokens.entries()) {
+    if (exp <= nowSec) revokedTokens.delete(hash);
+  }
+}
+
+export function isDemoAccount(user?: { id?: string; email?: string; isDemo?: boolean } | null): boolean {
+  if (!user) return false;
+  if (user.isDemo) return true;
+  if (user.id === DEMO_WORKSPACE_ID) return true;
+  return Boolean(user.email && user.email.toLowerCase() === DEMO_WORKSPACE_EMAIL);
+}
+
 export interface TokenPayload {
   sub: string;
   email: string;
@@ -28,7 +51,19 @@ export function signAuthToken(payload: Omit<TokenPayload, 'exp'>, ttlSeconds = 6
   return `${encoded}.${sig}`;
 }
 
+export function revokeAuthToken(token: string | null): void {
+  if (!token) return;
+  pruneRevokedTokens();
+  const payload = verifyAuthToken(token);
+  if (!payload) return;
+  revokedTokens.set(hashTokenForRevocation(token), payload.exp);
+}
+
 export function verifyAuthToken(token: string): TokenPayload | null {
+  pruneRevokedTokens();
+  if (revokedTokens.has(hashTokenForRevocation(token))) {
+    return null;
+  }
   const parts = token.split('.');
   if (parts.length !== 2) return null;
   const [encoded, providedSig] = parts;
@@ -129,11 +164,13 @@ export function toPublicUser(user: {
   preferences?: UserProfile['preferences'];
   createdAt: string;
 }): UserProfile {
+  const isDemo = isDemoAccount(user);
   return {
     id: user.id,
     displayName: user.displayName,
     email: user.email,
     role: user.role,
+    isDemo,
     organization: user.organization,
     preferences: {
       showDemoBanner: user.preferences?.showDemoBanner ?? true,
@@ -188,5 +225,20 @@ export function requireAuth(req: AuthenticatedRequest, res: Response, next: Next
     return;
   }
   req.user = toPublicUser(user);
+  next();
+}
+
+export function requireNonDemo(req: AuthenticatedRequest, res: Response, next: NextFunction) {
+  if (!req.user) {
+    res.status(401).json({ error: 'Authentication required. Please sign in to continue.' });
+    return;
+  }
+  if (isDemoAccount(req.user)) {
+    res.status(403).json({
+      error:
+        'Demo Workspace is read-only for protected account features and database writes. Create a free account to save reports and settings.',
+    });
+    return;
+  }
   next();
 }

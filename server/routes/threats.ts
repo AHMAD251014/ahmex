@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { getThreatIntelligenceBundle } from '../services/threatAdapters.ts';
-import { requireAuth } from '../middleware/auth.ts';
+import { requireAuth, requireNonDemo } from '../middleware/auth.ts';
 import { createRateLimiter } from '../middleware/rateLimit.ts';
 import { computeThreatStatistics, filterThreatIncidents } from '../../src/utils/threatFilter.ts';
 import { buildRegionalComparison, computeSourceHealthState, incidentMatchesFocusCountry } from '../../src/utils/regionalIntel.ts';
@@ -66,12 +66,25 @@ router.get('/', async (req, res) => {
       filtered = filtered.filter((i) => i.dataMode !== 'live');
     }
     const stats = computeThreatStatistics(filtered);
+    const syncLogs = bundle.syncLogs.map((l) => ({ ...l, healthState: computeSourceHealthState(l) }));
+    const succeededSources = bundle.ingestionMeta.succeededSources ?? syncLogs.filter((l) => l.status === 'success').length;
     res.json({
       incidents: filtered,
       totalUnfiltered: bundle.incidents.length,
       statistics: stats,
-      syncLogs: bundle.syncLogs.map((l) => ({ ...l, healthState: computeSourceHealthState(l) })),
+      syncLogs,
       ingestionMeta: bundle.ingestionMeta,
+      syncSummary: {
+        cooldownSkipped: Boolean(bundle.ingestionMeta.cooldownSkipped),
+        cooldownRemainingSeconds: bundle.ingestionMeta.cooldownRemainingSeconds ?? 0,
+        succeededSources,
+        failedSources: bundle.ingestionMeta.totalFailedSources,
+        totalNew: bundle.ingestionMeta.totalNew,
+        totalUpdated: bundle.ingestionMeta.totalUpdated,
+        totalDeduplicated: bundle.ingestionMeta.totalDeduplicated,
+        rejectedRecords: bundle.ingestionMeta.rejectedRecords ?? 0,
+        lastSyncedAt: new Date(bundle.fetchedAtMs).toISOString(),
+      },
       lastSyncedAt: new Date(bundle.fetchedAtMs).toISOString(),
     });
   } catch {
@@ -193,15 +206,28 @@ router.get('/alerts', async (req, res) => {
   }
 });
 
-// Authenticated manual sync trigger with strict rate limiting
-router.post('/sync', syncLimiter, requireAuth, async (_req, res) => {
+// Authenticated non-demo manual sync trigger with strict rate limiting
+router.post('/sync', syncLimiter, requireAuth, requireNonDemo, async (_req, res) => {
   try {
     const bundle = await getThreatIntelligenceBundle(true);
+    const syncLogs = bundle.syncLogs.map((l) => ({ ...l, healthState: computeSourceHealthState(l) }));
+    const succeededSources = bundle.ingestionMeta.succeededSources ?? syncLogs.filter((l) => l.status === 'success').length;
     res.json({
       ok: true,
       totalRecords: bundle.incidents.length,
       ingestionMeta: bundle.ingestionMeta,
-      syncLogs: bundle.syncLogs.map((l) => ({ ...l, healthState: computeSourceHealthState(l) })),
+      syncSummary: {
+        cooldownSkipped: Boolean(bundle.ingestionMeta.cooldownSkipped),
+        cooldownRemainingSeconds: bundle.ingestionMeta.cooldownRemainingSeconds ?? 0,
+        succeededSources,
+        failedSources: bundle.ingestionMeta.totalFailedSources,
+        totalNew: bundle.ingestionMeta.totalNew,
+        totalUpdated: bundle.ingestionMeta.totalUpdated,
+        totalDeduplicated: bundle.ingestionMeta.totalDeduplicated,
+        rejectedRecords: bundle.ingestionMeta.rejectedRecords ?? 0,
+        lastSyncedAt: new Date(bundle.fetchedAtMs).toISOString(),
+      },
+      syncLogs,
       lastSyncedAt: new Date(bundle.fetchedAtMs).toISOString(),
     });
   } catch (err) {

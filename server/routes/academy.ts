@@ -3,7 +3,13 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { ACADEMY_COURSES, PHISHING_SCENARIOS, QUIZ_QUESTIONS } from '../../src/data/academyData.ts';
 import { analyzeScamMessageDeterministic } from '../../src/utils/scamAnalyzer.ts';
-import { attachOptionalUser, requireAuth, type AuthenticatedRequest } from '../middleware/auth.ts';
+import {
+  attachOptionalUser,
+  isDemoAccount,
+  requireAuth,
+  requireNonDemo,
+  type AuthenticatedRequest,
+} from '../middleware/auth.ts';
 import { createRateLimiter } from '../middleware/rateLimit.ts';
 import { getDefaultProgress, loadDb, saveDb } from '../db/store.ts';
 import { callGeminiIntelligence } from '../services/geminiService.ts';
@@ -142,8 +148,9 @@ router.post('/quiz/submit', quizLimiter, attachOptionalUser, (req: Authenticated
   const score = validEvaluations.filter((e) => e.correct).length;
   const totalQuestions = validEvaluations.length;
 
+  const canPersist = Boolean(req.user && !isDemoAccount(req.user));
   let progress = getDefaultProgress();
-  if (req.user) {
+  if (canPersist && req.user) {
     const db = loadDb();
     const current = db.academyProgress[req.user.id] ?? getDefaultProgress();
     const priorBest = current.quizAttempts
@@ -170,11 +177,12 @@ router.post('/quiz/submit', quizLimiter, attachOptionalUser, (req: Authenticated
     totalQuestions,
     evaluations,
     progress,
-    savedToAccount: Boolean(req.user),
+    savedToAccount: canPersist,
+    demoMode: isDemoAccount(req.user),
   });
 });
 
-router.post('/lesson/complete', requireAuth, (req: AuthenticatedRequest, res) => {
+router.post('/lesson/complete', requireAuth, requireNonDemo, (req: AuthenticatedRequest, res) => {
   const parsed = CompleteLessonSchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: 'Invalid lesson ID.' });
@@ -212,8 +220,9 @@ router.post('/phishing/complete', quizLimiter, attachOptionalUser, (req: Authent
   // Always grade authoritatively on the server using the submitted verdict
   const isCorrect = (parsed.data.verdict === 'phishing') === scenario.isPhishing;
 
+  const canPersist = Boolean(req.user && !isDemoAccount(req.user));
   let progress = getDefaultProgress();
-  if (req.user) {
+  if (canPersist && req.user) {
     const db = loadDb();
     const current = db.academyProgress[req.user.id] ?? getDefaultProgress();
     if (!current.phishingCompleted.includes(scenario.id)) {
@@ -232,18 +241,23 @@ router.post('/phishing/complete', quizLimiter, attachOptionalUser, (req: Authent
     redFlags: scenario.redFlags,
     isPhishing: scenario.isPhishing,
     progress,
-    savedToAccount: Boolean(req.user),
+    savedToAccount: canPersist,
+    demoMode: isDemoAccount(req.user),
   });
 });
 
 router.get('/progress', attachOptionalUser, (req: AuthenticatedRequest, res) => {
-  if (!req.user) {
-    res.json({ progress: getDefaultProgress(), authenticated: false });
+  if (!req.user || isDemoAccount(req.user)) {
+    res.json({
+      progress: getDefaultProgress(),
+      authenticated: Boolean(req.user),
+      demoMode: isDemoAccount(req.user),
+    });
     return;
   }
   const db = loadDb();
   const progress = db.academyProgress[req.user.id] ?? getDefaultProgress();
-  res.json({ progress, authenticated: true });
+  res.json({ progress, authenticated: true, demoMode: false });
 });
 
 export default router;

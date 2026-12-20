@@ -23,6 +23,7 @@ import {
 import { AppShell } from '../components/AppShell.tsx';
 import { EvidenceLedgerCard } from '../components/EvidenceLedgerCard.tsx';
 import { SeverityLabel } from '../components/SeverityText.tsx';
+import { parseApiResponse } from '../utils/safeApi.ts';
 import { useAuth } from '../context/AuthContext.tsx';
 import { useToast } from '../context/ToastContext.tsx';
 import { exportReportToPdf } from '../utils/pdfExport.ts';
@@ -153,13 +154,15 @@ export default function FootprintPage() {
     setHistoryError(null);
     try {
       const res = await authFetch('/api/footprint/history');
-      if (!res.ok) {
-        const err = (await res.json()) as { error?: string };
-        setHistoryError(err.error || 'Unable to load scan history.');
+      const parsed = await parseApiResponse<{ assessments?: AssessmentHistoryItem[]; error?: string }>(
+        res,
+        'Unable to load scan history.',
+      );
+      if (!parsed.ok) {
+        setHistoryError(parsed.error);
         return;
       }
-      const data = (await res.json()) as { assessments?: AssessmentHistoryItem[] };
-      setHistoryItems(data.assessments ?? []);
+      setHistoryItems(parsed.data.assessments ?? []);
     } catch {
       setHistoryError('Network error loading scan history.');
     } finally {
@@ -183,13 +186,16 @@ export default function FootprintPage() {
         method: 'POST',
         body: JSON.stringify({ domain: domainInput, authorizedConfirmation: authorizedConfirm }),
       });
-      const data = (await res.json()) as { analysis?: DomainAnalysisResult; error?: string };
-      if (!res.ok || !data.analysis) {
-        setDomainError(data.error || 'Unable to analyze domain.');
+      const parsed = await parseApiResponse<{ analysis?: DomainAnalysisResult; error?: string }>(
+        res,
+        'Unable to analyze domain.',
+      );
+      if (!parsed.ok || !parsed.data.analysis) {
+        setDomainError(!parsed.ok ? parsed.error : 'Unable to analyze domain.');
         setDomainResult(null);
       } else {
-        setDomainResult(data.analysis);
-        showToast(`Domain inspection complete for ${data.analysis.domain}`, 'success');
+        setDomainResult(parsed.data.analysis);
+        showToast(`Domain inspection complete for ${parsed.data.analysis.domain}`, 'success');
       }
     } catch {
       setDomainError('Network error communicating with footprint analyzer.');
@@ -215,8 +221,8 @@ export default function FootprintPage() {
           })),
         }),
       });
-      const data = (await res.json()) as { explanation?: string };
-      setAiFindingText(data.explanation || 'Unable to generate summary.');
+      const parsed = await parseApiResponse<{ explanation?: string }>(res, 'Unable to generate summary.');
+      setAiFindingText(parsed.ok ? parsed.data.explanation || 'Unable to generate summary.' : parsed.error);
     } catch {
       setAiFindingText('Network error requesting AI guidance.');
     } finally {
@@ -253,8 +259,8 @@ export default function FootprintPage() {
       if (res.ok) {
         showToast('Report saved to your account.', 'success');
       } else {
-        const err = (await res.json()) as { error?: string };
-        showToast(err.error || 'Could not save report.', 'error');
+        const parsed = await parseApiResponse<{ error?: string }>(res, 'Could not save report.');
+        showToast(!parsed.ok ? parsed.error : 'Could not save report.', 'error');
       }
     } catch {
       showToast('Network error saving report.', 'error');
@@ -293,13 +299,16 @@ export default function FootprintPage() {
         method: 'POST',
         body: JSON.stringify({ ip: ipInput, authorizedConfirmation: ipAuthorizedConfirm }),
       });
-      const data = (await res.json()) as { analysis?: IpAnalysisResult; error?: string };
-      if (!res.ok || !data.analysis) {
-        setIpError(data.error || 'Unable to analyze IP address.');
+      const parsed = await parseApiResponse<{ analysis?: IpAnalysisResult; error?: string }>(
+        res,
+        'Unable to analyze IP address.',
+      );
+      if (!parsed.ok || !parsed.data.analysis) {
+        setIpError(!parsed.ok ? parsed.error : 'Unable to analyze IP address.');
         setIpResult(null);
       } else {
-        setIpResult(data.analysis);
-        showToast(`IP inspection complete for ${data.analysis.ip}`, 'success');
+        setIpResult(parsed.data.analysis);
+        showToast(`IP inspection complete for ${parsed.data.analysis.ip}`, 'success');
       }
     } catch {
       setIpError('Network error communicating with footprint analyzer.');
@@ -325,8 +334,8 @@ export default function FootprintPage() {
           })),
         }),
       });
-      const data = (await res.json()) as { explanation?: string };
-      setIpAiText(data.explanation || 'Unable to generate summary.');
+      const parsed = await parseApiResponse<{ explanation?: string }>(res, 'Unable to generate summary.');
+      setIpAiText(parsed.ok ? parsed.data.explanation || 'Unable to generate summary.' : parsed.error);
     } catch {
       setIpAiText('Network error requesting AI guidance.');
     } finally {
@@ -363,8 +372,8 @@ export default function FootprintPage() {
       if (res.ok) {
         showToast('IP report saved to your account.', 'success');
       } else {
-        const err = (await res.json()) as { error?: string };
-        showToast(err.error || 'Could not save report.', 'error');
+        const parsed = await parseApiResponse<{ error?: string }>(res, 'Could not save report.');
+        showToast(!parsed.ok ? parsed.error : 'Could not save report.', 'error');
       }
     } catch {
       showToast('Network error saving report.', 'error');
@@ -402,13 +411,16 @@ export default function FootprintPage() {
         method: 'POST',
         body: JSON.stringify({ url: urlInput }),
       });
-      const data = (await res.json()) as { analysis?: UrlAnalysisResult; error?: string };
-      if (!res.ok || !data.analysis) {
-        setUrlError(data.error || 'Unable to inspect URL.');
+      const parsed = await parseApiResponse<{ analysis?: UrlAnalysisResult; error?: string }>(
+        res,
+        'Unable to inspect URL.',
+      );
+      if (!parsed.ok || !parsed.data.analysis) {
+        setUrlError(!parsed.ok ? parsed.error : 'Unable to inspect URL.');
         setUrlResult(null);
       } else {
-        setUrlResult(data.analysis);
-        showToast(`URL inspection complete for ${data.analysis.hostname}`, 'success');
+        setUrlResult(parsed.data.analysis);
+        showToast(`URL inspection complete for ${parsed.data.analysis.hostname}`, 'success');
       }
     } catch {
       setUrlError('Network error running URL investigation.');
@@ -446,8 +458,8 @@ export default function FootprintPage() {
       if (res.ok) {
         showToast('URL investigation saved to your account.', 'success');
       } else {
-        const err = (await res.json()) as { error?: string };
-        showToast(err.error || 'Could not save report.', 'error');
+        const parsed = await parseApiResponse<{ error?: string }>(res, 'Could not save report.');
+        showToast(!parsed.ok ? parsed.error : 'Could not save report.', 'error');
       }
     } catch {
       showToast('Network error saving report.', 'error');
@@ -485,21 +497,21 @@ export default function FootprintPage() {
         method: 'POST',
         body: JSON.stringify({ username: usernameInput }),
       });
-      const data = (await res.json()) as {
+      const parsed = await parseApiResponse<{
         username?: string;
         exposureScore?: number;
         checkedAt?: string;
         results?: UsernameCheckResult[];
         error?: string;
-      };
-      if (!res.ok || !data.results) {
-        setUsernameError(data.error || 'Username check failed.');
+      }>(res, 'Username check failed.');
+      if (!parsed.ok || !parsed.data.results) {
+        setUsernameError(!parsed.ok ? parsed.error : 'Username check failed.');
       } else {
         setUsernameResults({
-          username: data.username!,
-          exposureScore: data.exposureScore ?? 0,
-          checkedAt: data.checkedAt!,
-          results: data.results,
+          username: parsed.data.username!,
+          exposureScore: parsed.data.exposureScore ?? 0,
+          checkedAt: parsed.data.checkedAt!,
+          results: parsed.data.results,
         });
       }
     } catch {
@@ -540,8 +552,8 @@ export default function FootprintPage() {
       if (res.ok) {
         showToast('Username report saved to your account.', 'success');
       } else {
-        const err = (await res.json()) as { error?: string };
-        showToast(err.error || 'Could not save report.', 'error');
+        const parsed = await parseApiResponse<{ error?: string }>(res, 'Could not save report.');
+        showToast(!parsed.ok ? parsed.error : 'Could not save report.', 'error');
       }
     } catch {
       showToast('Network error saving report.', 'error');
@@ -581,13 +593,16 @@ export default function FootprintPage() {
         method: 'POST',
         body: JSON.stringify({ email: emailInput }),
       });
-      const data = (await res.json()) as EmailInvestigationResult & { error?: string };
-      if (!res.ok) {
-        setEmailError(data.error || 'Unable to inspect email address.');
+      const parsed = await parseApiResponse<EmailInvestigationResult & { error?: string }>(
+        res,
+        'Unable to inspect email address.',
+      );
+      if (!parsed.ok) {
+        setEmailError(parsed.error);
         setEmailResult(null);
       } else {
-        setEmailResult(data);
-        showToast(`Email investigation complete: ${data.investigationStatus}`, 'success');
+        setEmailResult(parsed.data);
+        showToast(`Email investigation complete: ${parsed.data.investigationStatus}`, 'success');
       }
     } catch {
       setEmailError('Network error running email investigation.');
@@ -666,8 +681,8 @@ export default function FootprintPage() {
       if (res.ok) {
         showToast('Email investigation report saved to your account.', 'success');
       } else {
-        const err = (await res.json()) as { error?: string };
-        showToast(err.error || 'Could not save report.', 'error');
+        const parsed = await parseApiResponse<{ error?: string }>(res, 'Could not save report.');
+        showToast(!parsed.ok ? parsed.error : 'Could not save report.', 'error');
       }
     } catch {
       showToast('Network error saving report.', 'error');
@@ -698,13 +713,18 @@ export default function FootprintPage() {
         method: 'POST',
         body: JSON.stringify(privacyAnswers),
       });
-      const data = (await res.json()) as PrivacyResult & { error?: string };
-      if (res.ok) {
-        setPrivacyResult(data);
+      const parsed = await parseApiResponse<PrivacyResult & { error?: string }>(
+        res,
+        'Could not calculate score.',
+      );
+      if (parsed.ok) {
+        setPrivacyResult(parsed.data);
         showToast('Privacy exposure score calculated.', 'success');
       } else {
-        showToast(data.error || 'Could not calculate score.', 'error');
+        showToast(parsed.error, 'error');
       }
+    } catch {
+      showToast('Network error calculating privacy score.', 'error');
     } finally {
       setPrivacyLoading(false);
     }

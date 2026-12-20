@@ -5,6 +5,7 @@ import { AppShell } from '../components/AppShell.tsx';
 import { useAuth } from '../context/AuthContext.tsx';
 import { useToast } from '../context/ToastContext.tsx';
 import { ACADEMY_COURSES } from '../data/academyData.ts';
+import { parseApiResponse, tryReadApiJson } from '../utils/safeApi.ts';
 import type { AcademyCourse } from '../types/ahmex.ts';
 
 type DifficultyFilter = 'All' | 'Beginner' | 'Intermediate' | 'Advanced';
@@ -34,8 +35,8 @@ export default function AcademyLearnPage() {
   useEffect(() => {
     if (!isAuthenticated) return;
     authFetch('/api/academy/progress')
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data: { progress?: { completedLessons?: string[] } } | null) => {
+      .then((res) => (res.ok ? tryReadApiJson<{ progress?: { completedLessons?: string[] } }>(res) : null))
+      .then((data) => {
         if (data?.progress?.completedLessons) setCompletedIds(data.progress.completedLessons);
       })
       .catch(() => {
@@ -84,13 +85,15 @@ export default function AcademyLearnPage() {
         method: 'POST',
         body: JSON.stringify({ lessonId: selected.id }),
       });
-      if (!res.ok) {
-        const err = (await res.json()) as { error?: string };
-        showToast(err.error || 'Could not save module progress.', 'error');
+      const parsed = await parseApiResponse<{ progress?: { completedLessons?: string[] } }>(
+        res,
+        'Could not save module progress.',
+      );
+      if (!parsed.ok || !parsed.data.progress?.completedLessons) {
+        showToast(!parsed.ok ? parsed.error : 'Could not save module progress.', 'error');
         return;
       }
-      const data = (await res.json()) as { progress: { completedLessons: string[] } };
-      setCompletedIds(data.progress.completedLessons);
+      setCompletedIds(parsed.data.progress.completedLessons);
       showToast('Module progress saved (+25 points).', 'success');
     } catch {
       showToast('Network error saving module progress.', 'error');
