@@ -107,8 +107,10 @@ export function extractRequestToken(req: Request): string | null {
   return parseCookieValue(req.headers.cookie, 'ahmex_session');
 }
 
+export const DEFAULT_PRODUCTION_FRONTEND_ORIGIN = 'https://ahmex-chi.vercel.app';
+
 export function getAllowedOrigins(): Set<string> {
-  const allowed = new Set<string>();
+  const allowed = new Set<string>([DEFAULT_PRODUCTION_FRONTEND_ORIGIN]);
   const raw = [process.env.ALLOWED_ORIGINS, process.env.APP_URL].filter(Boolean).join(',');
   for (const part of raw.split(',')) {
     const trimmed = part.trim();

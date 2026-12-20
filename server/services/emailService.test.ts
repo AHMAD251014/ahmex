@@ -50,6 +50,17 @@ test('getSmtpConfig requires complete Brevo SMTP configuration and enforces TLS 
   assert.equal(startTlsCfg.requireTLS, true);
   assert.equal(startTlsCfg.secure, false);
 
+  const defaultBrevoCfg = getSmtpConfig({
+    SMTP_USER: 'smtp-user@example.com',
+    SMTP_PASSWORD: 'test-only-password',
+    SMTP_FROM_EMAIL: 'noreply@example.com',
+  });
+  assert.ok(defaultBrevoCfg);
+  assert.equal(defaultBrevoCfg.host, 'smtp-relay.brevo.com');
+  assert.equal(defaultBrevoCfg.port, 587);
+  assert.equal(defaultBrevoCfg.requireTLS, true);
+  assert.equal(defaultBrevoCfg.secure, false);
+
   const smtpsCfg = getSmtpConfig({
     SMTP_HOST: 'smtp-relay.brevo.com',
     SMTP_PORT: '465',

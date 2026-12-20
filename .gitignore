@@ -1,7 +1,12 @@
 node_modules
 dist
 .env
-.env.local
+.env.*
+!.env.example
+*.pem
+*.key
+.vercel
 server/data
 .playwright-cli
 *.log
+.DS_Store

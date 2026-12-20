@@ -73,11 +73,11 @@ export function getFrontendBaseUrl(): string {
       // ignore invalid origin
     }
   }
-  return '';
+  return 'https://ahmex-chi.vercel.app';
 }
 
 export function getSmtpConfig(env: NodeJS.ProcessEnv = process.env): SmtpConfig | null {
-  const host = env.SMTP_HOST?.trim() || '';
+  const host = env.SMTP_HOST?.trim() || 'smtp-relay.brevo.com';
   const portRaw = Number(env.SMTP_PORT?.trim() || '587');
   const port = Number.isInteger(portRaw) && portRaw >= 1 && portRaw <= 65535 ? portRaw : 587;
   const user = env.SMTP_USER?.trim() || '';
