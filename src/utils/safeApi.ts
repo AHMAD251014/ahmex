@@ -84,8 +84,9 @@ function isLikelyHtml(text: string): boolean {
 }
 
 function isStaticHostNotFound(status: number, text: string): boolean {
-  if (status !== 404) return false;
   const lower = text.trim().toLowerCase();
+  if (status === 200 && isLikelyHtml(lower)) return true;
+  if (status !== 404) return false;
   return (
     lower.includes('the page could not be found') ||
     lower.includes('not_found') ||

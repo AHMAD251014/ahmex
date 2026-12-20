@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import type {
@@ -57,8 +58,12 @@ interface DatabaseSchema {
   threatIngestionMeta?: ThreatIngestionMeta;
 }
 
-const DATA_DIR = path.resolve(process.cwd(), 'server', 'data');
-const DB_FILE = path.join(DATA_DIR, 'ahmex-db.json');
+const IS_SERVERLESS = Boolean(process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME);
+let activeDataDir = IS_SERVERLESS
+  ? path.join(os.tmpdir(), 'ahmex-data')
+  : path.resolve(process.cwd(), 'server', 'data');
+let activeDbFile = path.join(activeDataDir, 'ahmex-db.json');
+let memoryFallbackDb: DatabaseSchema | null = null;
 
 const DEFAULT_DB: DatabaseSchema = {
   users: [],
@@ -69,20 +74,41 @@ const DEFAULT_DB: DatabaseSchema = {
   cachedIncidents: [],
 };
 
-function ensureDbDir() {
-  if (!fs.existsSync(DATA_DIR)) {
-    fs.mkdirSync(DATA_DIR, { recursive: true });
+function ensureDbDir(): boolean {
+  try {
+    if (!fs.existsSync(activeDataDir)) {
+      fs.mkdirSync(activeDataDir, { recursive: true });
+    }
+    return true;
+  } catch {
+    const tmpDir = path.join(os.tmpdir(), 'ahmex-data');
+    if (activeDataDir !== tmpDir) {
+      activeDataDir = tmpDir;
+      activeDbFile = path.join(tmpDir, 'ahmex-db.json');
+      try {
+        if (!fs.existsSync(activeDataDir)) {
+          fs.mkdirSync(activeDataDir, { recursive: true });
+        }
+        return true;
+      } catch {
+        return false;
+      }
+    }
+    return false;
   }
 }
 
 export function loadDb(): DatabaseSchema {
-  ensureDbDir();
-  if (!fs.existsSync(DB_FILE)) {
+  if (!ensureDbDir()) {
+    if (!memoryFallbackDb) memoryFallbackDb = structuredClone(DEFAULT_DB);
+    return structuredClone(memoryFallbackDb);
+  }
+  if (!fs.existsSync(activeDbFile)) {
     saveDb(DEFAULT_DB);
     return structuredClone(DEFAULT_DB);
   }
   try {
-    const raw = fs.readFileSync(DB_FILE, 'utf-8');
+    const raw = fs.readFileSync(activeDbFile, 'utf-8');
     const parsed = JSON.parse(raw) as Partial<DatabaseSchema>;
     return {
       users: Array.isArray(parsed.users) ? parsed.users : [],
@@ -94,15 +120,20 @@ export function loadDb(): DatabaseSchema {
       threatIngestionMeta: parsed.threatIngestionMeta,
     };
   } catch {
-    return structuredClone(DEFAULT_DB);
+    return memoryFallbackDb ? structuredClone(memoryFallbackDb) : structuredClone(DEFAULT_DB);
   }
 }
 
 export function saveDb(data: DatabaseSchema): void {
-  ensureDbDir();
-  const tmpFile = `${DB_FILE}.${crypto.randomBytes(4).toString('hex')}.tmp`;
-  fs.writeFileSync(tmpFile, JSON.stringify(data, null, 2), 'utf-8');
-  fs.renameSync(tmpFile, DB_FILE);
+  memoryFallbackDb = structuredClone(data);
+  if (!ensureDbDir()) return;
+  try {
+    const tmpFile = `${activeDbFile}.${crypto.randomBytes(4).toString('hex')}.tmp`;
+    fs.writeFileSync(tmpFile, JSON.stringify(data, null, 2), 'utf-8');
+    fs.renameSync(tmpFile, activeDbFile);
+  } catch {
+    // Keep in-memory copy alive if filesystem becomes read-only
+  }
 }
 
 export function hashPassword(password: string): string {
